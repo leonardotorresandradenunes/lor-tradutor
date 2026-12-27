@@ -94,6 +94,12 @@ enum class SttProvider(
     val defaultEndpoint: String,
     val defaultModel: String
 ) {
+    GOOGLE_DEVICE(
+        id = "google_device",
+        label = "Conta Google / Aparelho (Grátis, sem chave)",
+        defaultEndpoint = "",
+        defaultModel = "google-speech"
+    ),
     GROQ(
         id = "groq",
         label = "Groq Whisper (Rápido)",
@@ -195,9 +201,18 @@ class PrefsManager(context: Context) {
     }
 
     fun hasValidCredential(fallbackConstant: String): Boolean {
+        if (provider == SttProvider.GOOGLE_DEVICE) return true
         if (provider == SttProvider.GEMINI && googleOAuthToken.isNotEmpty()) return true
+        if (googleAccountEmail.isNotEmpty() && apiKey.isBlank()) return true
         val key = resolvedApiKey(fallbackConstant)
         return key.isNotBlank() && key != "SUA_CHAVE_API_AQUI"
+    }
+
+    fun shouldUseDeviceGoogleSpeech(fallbackConstant: String): Boolean {
+        if (provider == SttProvider.GOOGLE_DEVICE) return true
+        if (provider == SttProvider.GEMINI && googleOAuthToken.isNotEmpty()) return false
+        val key = resolvedApiKey(fallbackConstant)
+        return key.isBlank() || key == "SUA_CHAVE_API_AQUI"
     }
 
     companion object {

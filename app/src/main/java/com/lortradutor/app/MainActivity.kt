@@ -41,6 +41,12 @@ import kotlinx.coroutines.withContext
 
 class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
+    companion object {
+        const val EXTRA_OPEN_ACTION = "extra_open_action"
+        const val ACTION_OPEN_MASCOT_PICKER = "mascot_picker"
+        const val ACTION_OPEN_SETTINGS = "settings"
+    }
+
     private lateinit var binding: ActivityMainBinding
     private lateinit var prefs: PrefsManager
     private var tts: TextToSpeech? = null
@@ -139,11 +145,23 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
 
         handleIncomingShareIntent(intent)
+        handleOpenAction(intent)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
+        setIntent(intent)
+        binding.ivMascotPreview.setImageResource(prefs.mascot.drawableRes)
         handleIncomingShareIntent(intent)
+        handleOpenAction(intent)
+    }
+
+    private fun handleOpenAction(intent: Intent?) {
+        when (intent?.getStringExtra(EXTRA_OPEN_ACTION)) {
+            ACTION_OPEN_MASCOT_PICKER -> showMascotPickerDialog()
+            ACTION_OPEN_SETTINGS -> showSettingsDialog()
+        }
+        intent?.removeExtra(EXTRA_OPEN_ACTION)
     }
 
     override fun onInit(status: Int) {
@@ -254,6 +272,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 }
                 if (token.isNotEmpty()) {
                     prefs.googleOAuthToken = token
+                    prefs.provider = SttProvider.GEMINI
+                } else if (prefs.apiKey.isBlank()) {
+                    prefs.provider = SttProvider.GOOGLE_DEVICE
                 }
                 Toast.makeText(
                     this@MainActivity,
@@ -263,7 +284,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             } catch (e: UserRecoverableAuthException) {
                 e.intent?.let { googleConsentLauncher.launch(it) }
             } catch (_: Exception) {
-                // Conta vinculada; se o escopo OAuth exigir projeto Cloud, o usuário ainda pode usar API Key
+                if (prefs.apiKey.isBlank()) {
+                    prefs.provider = SttProvider.GOOGLE_DEVICE
+                }
                 Toast.makeText(
                     this@MainActivity,
                     getString(R.string.msg_google_sign_in_ok, email),
@@ -299,8 +322,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun translateMediaFile(uri: Uri) {
-        if (!prefs.hasValidCredential(FloatingTranslatorService.STT_API_KEY)) {
-            Toast.makeText(this, R.string.msg_missing_api_key, Toast.LENGTH_LONG).show()
+        if (prefs.shouldUseDeviceGoogleSpeech(FloatingTranslatorService.STT_API_KEY)) {
+            Toast.makeText(this, R.string.msg_file_needs_ai_key, Toast.LENGTH_LONG).show()
             showSettingsDialog()
             return
         }
@@ -382,6 +405,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 val chosen = mascots[which]
                 prefs.mascot = chosen
                 binding.ivMascotPreview.setImageResource(chosen.drawableRes)
+                startService(
+                    Intent(this, FloatingTranslatorService::class.java).apply {
+                        action = FloatingTranslatorService.ACTION_REFRESH_MASCOT
+                    }
+                )
             }
             .setNegativeButton(R.string.btn_cancel, null)
             .show()
@@ -469,6 +497,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 val chosenMascot = mascots[spinnerMascot.selectedItemPosition]
                 prefs.mascot = chosenMascot
                 binding.ivMascotPreview.setImageResource(chosenMascot.drawableRes)
+                startService(
+                    Intent(this, FloatingTranslatorService::class.java).apply {
+                        action = FloatingTranslatorService.ACTION_REFRESH_MASCOT
+                    }
+                )
                 prefs.provider = providers[spinnerProvider.selectedItemPosition]
                 prefs.apiKey = etApiKey.text?.toString().orEmpty()
                 prefs.endpoint = etEndpoint.text?.toString().orEmpty()

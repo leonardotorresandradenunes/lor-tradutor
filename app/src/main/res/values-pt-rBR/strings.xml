@@ -55,5 +55,10 @@
     <string name="msg_missing_api_key">Configure sua chave de API (Groq/OpenAI) em Configurações primeiro.</string>
     <string name="msg_service_stopped">Serviço tradutor encerrado.</string>
     <string name="msg_no_audio_track">Nenhuma faixa de áudio encontrada no arquivo.</string>
+    <string name="menu_mascot_talk">Falar com Mascote</string>
+    <string name="menu_change_mascot">Trocar Avatar</string>
+    <string name="menu_open_settings">Configurações e IA</string>
+    <string name="menu_close_bubble">Fechar Bolha</string>
+    <string name="msg_file_needs_ai_key">Para transcrever arquivos de áudio/vídeo, informe uma chave Groq ou Gemini nas Configurações. A bolha ao vivo funciona grátis pelo Google!</string>
     <string name="msg_error_prefix">Erro: %1$s</string>
 </resources>
