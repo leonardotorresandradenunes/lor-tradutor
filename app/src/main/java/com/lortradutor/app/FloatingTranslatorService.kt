@@ -243,8 +243,7 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
             return
         }
 
-        val apiKey = prefs.resolvedApiKey(STT_API_KEY)
-        if (apiKey.isBlank() || apiKey == "SUA_CHAVE_API_AQUI") {
+        if (!prefs.hasValidCredential(STT_API_KEY)) {
             showOrUpdateSubtitle(
                 getString(R.string.app_name),
                 getString(R.string.msg_missing_api_key)
@@ -283,9 +282,6 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
         recorder.startRecording()
 
         val targetBytesPerChunk = (SAMPLE_RATE * 2 * CHUNK_DURATION_MS) / 1000
-        val endpoint = prefs.endpoint
-        val model = prefs.model
-        val targetLang = prefs.resolvedTargetLang()
 
         captureJob = serviceScope.launch(Dispatchers.IO) {
             val readBuf = ByteArray(4096)
@@ -305,7 +301,7 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
 
                         if (computeAverageAbsEnergy(pcmCopy) > VAD_THRESHOLD) {
                             launch {
-                                processAudioChunk(pcmCopy, apiKey, endpoint, model, targetLang)
+                                processAudioChunk(pcmCopy)
                             }
                         }
                     }
@@ -314,20 +310,15 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
-    private suspend fun processAudioChunk(
-        pcmBytes: ByteArray,
-        apiKey: String,
-        endpoint: String,
-        model: String,
-        targetLang: String
-    ) {
+    private suspend fun processAudioChunk(pcmBytes: ByteArray) {
         try {
             val wavBytes = TranslationEngine.pcmToWav(pcmBytes, SAMPLE_RATE, 1, 16)
-            val transcribed = TranslationEngine.transcribeWav(wavBytes, apiKey, endpoint, model)
-            if (transcribed.isBlank()) return
-
-            val translated = TranslationEngine.translateText(transcribed, targetLang)
-            if (translated.isBlank()) return
+            val (transcribed, translated) = TranslationEngine.processWav(
+                wavBytes = wavBytes,
+                prefs = prefs,
+                fallbackApiKey = STT_API_KEY
+            )
+            if (transcribed.isBlank() && translated.isBlank()) return
 
             withContext(Dispatchers.Main) {
                 if (prefs.outputMode != OutputMode.AUDIO_ONLY) {

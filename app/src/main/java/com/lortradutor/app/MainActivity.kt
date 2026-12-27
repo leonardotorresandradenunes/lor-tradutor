@@ -24,6 +24,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
+import com.google.android.gms.auth.GoogleAuthUtil
+import com.google.android.gms.auth.api.signin.GoogleSignIn
+import com.google.android.gms.auth.api.signin.GoogleSignInAccount
+import com.google.android.gms.auth.api.signin.GoogleSignInOptions
+import com.google.android.gms.common.api.ApiException
+import com.google.android.gms.common.api.Scope
+import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.slider.Slider
 import com.google.android.material.textfield.TextInputEditText
@@ -62,6 +69,24 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
             ContextCompat.startForegroundService(this, serviceIntent)
             finish()
+        }
+    }
+
+    private var pendingGoogleStatusView: TextView? = null
+
+    private val googleSignInLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val task = GoogleSignIn.getSignedInAccountFromIntent(result.data)
+        try {
+            val account = task.getResult(ApiException::class.java)
+            handleGoogleSignInSuccess(account)
+        } catch (e: Exception) {
+            Toast.makeText(
+                this,
+                getString(R.string.msg_google_sign_in_fail, e.message ?: "error"),
+                Toast.LENGTH_LONG
+            ).show()
         }
     }
 
@@ -205,9 +230,56 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun handleGoogleSignInSuccess(account: GoogleSignInAccount) {
+        val email = account.email.orEmpty()
+        prefs.googleAccountEmail = email
+        val androidAccount = account.account
+        if (androidAccount != null) {
+            lifecycleScope.launch {
+                val token = withContext(Dispatchers.IO) {
+                    runCatching {
+                        GoogleAuthUtil.getToken(
+                            this@MainActivity,
+                            androidAccount,
+                            "oauth2:https://www.googleapis.com/auth/generative-language.retriever"
+                        )
+                    }.getOrDefault("")
+                }
+                if (token.isNotEmpty()) {
+                    prefs.googleOAuthToken = token
+                }
+                pendingGoogleStatusView?.text = getString(R.string.settings_google_signed_in, email)
+                Toast.makeText(
+                    this@MainActivity,
+                    getString(R.string.msg_google_sign_in_ok, email),
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        } else {
+            pendingGoogleStatusView?.text = getString(R.string.settings_google_signed_in, email)
+        }
+    }
+
+    private fun startGoogleSignIn() {
+        val gso = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
+            .requestEmail()
+            .requestScopes(Scope("https://www.googleapis.com/auth/generative-language.retriever"))
+            .build()
+        val client = GoogleSignIn.getClient(this, gso)
+        googleSignInLauncher.launch(client.signInIntent)
+    }
+
+    private fun signOutGoogle(statusView: TextView) {
+        val gso = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN).build()
+        GoogleSignIn.getClient(this, gso).signOut().addOnCompleteListener {
+            prefs.googleAccountEmail = ""
+            prefs.googleOAuthToken = ""
+            statusView.text = getString(R.string.settings_google_not_signed_in)
+        }
+    }
+
     private fun translateMediaFile(uri: Uri) {
-        val apiKey = prefs.resolvedApiKey(FloatingTranslatorService.STT_API_KEY)
-        if (apiKey.isBlank() || apiKey == "SUA_CHAVE_API_AQUI") {
+        if (!prefs.hasValidCredential(FloatingTranslatorService.STT_API_KEY)) {
             Toast.makeText(this, R.string.msg_missing_api_key, Toast.LENGTH_LONG).show()
             showSettingsDialog()
             return
@@ -221,18 +293,11 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 val (original, translated) = withContext(Dispatchers.IO) {
                     val pcm = MediaFileAudioExtractor.extractPcm16kMono(this@MainActivity, uri)
                     val wav = TranslationEngine.pcmToWav(pcm)
-                    val transcribed = TranslationEngine.transcribeWav(
-                        wav,
-                        apiKey,
-                        prefs.endpoint,
-                        prefs.model
+                    TranslationEngine.processWav(
+                        wavBytes = wav,
+                        prefs = prefs,
+                        fallbackApiKey = FloatingTranslatorService.STT_API_KEY
                     )
-                    val trans = if (transcribed.isNotBlank()) {
-                        TranslationEngine.translateText(transcribed, prefs.resolvedTargetLang())
-                    } else {
-                        ""
-                    }
-                    transcribed to trans
                 }
 
                 showResult(original, translated)
@@ -275,7 +340,20 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun showSettingsDialog() {
         val dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_settings, null)
+        val tvGoogleStatus = dialogView.findViewById<TextView>(R.id.tvGoogleAccountStatus)
+        val btnGoogleSignIn = dialogView.findViewById<MaterialButton>(R.id.btnGoogleSignIn)
+        val btnGoogleSignOut = dialogView.findViewById<MaterialButton>(R.id.btnGoogleSignOut)
         val spinnerProvider = dialogView.findViewById<Spinner>(R.id.spinnerProvider)
+
+        pendingGoogleStatusView = tvGoogleStatus
+        val savedEmail = prefs.googleAccountEmail
+        tvGoogleStatus.text = if (savedEmail.isNotEmpty()) {
+            getString(R.string.settings_google_signed_in, savedEmail)
+        } else {
+            getString(R.string.settings_google_not_signed_in)
+        }
+        btnGoogleSignIn.setOnClickListener { startGoogleSignIn() }
+        btnGoogleSignOut.setOnClickListener { signOutGoogle(tvGoogleStatus) }
         val etApiKey = dialogView.findViewById<TextInputEditText>(R.id.etApiKey)
         val etEndpoint = dialogView.findViewById<TextInputEditText>(R.id.etEndpoint)
         val etModel = dialogView.findViewById<TextInputEditText>(R.id.etModel)

@@ -22,9 +22,16 @@
     <string name="label_translated">Translated</string>
 
     <string name="settings_title">Translator Settings</string>
-    <string name="settings_provider">Speech-to-Text Provider</string>
-    <string name="settings_api_key">API Key (Groq / OpenAI)</string>
-    <string name="settings_api_key_hint">Paste your Groq or OpenAI API key</string>
+    <string name="settings_google_account">Google Account</string>
+    <string name="settings_google_not_signed_in">Not connected</string>
+    <string name="settings_google_signed_in">Connected: %1$s</string>
+    <string name="btn_google_sign_in">Sign in with Google</string>
+    <string name="btn_google_sign_out">Disconnect</string>
+    <string name="msg_google_sign_in_ok">Google account connected: %1$s</string>
+    <string name="msg_google_sign_in_fail">Google Sign-In failed: %1$s</string>
+    <string name="settings_provider">AI / Speech-to-Text Provider</string>
+    <string name="settings_api_key">API Key / Token (Groq, Gemini or OpenAI)</string>
+    <string name="settings_api_key_hint">Paste your API key or token here</string>
     <string name="settings_endpoint">Custom STT Endpoint URL</string>
     <string name="settings_model">STT Model</string>
     <string name="settings_target_lang">Target Language (blank = device default)</string>

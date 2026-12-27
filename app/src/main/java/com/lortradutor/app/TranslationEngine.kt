@@ -1,5 +1,6 @@
 package com.lortradutor.app
 
+import android.util.Base64
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
@@ -37,8 +38,8 @@ object TranslationEngine {
             putInt(chunkSize)
             put("WAVE".toByteArray(Charsets.US_ASCII))
             put("fmt ".toByteArray(Charsets.US_ASCII))
-            putInt(16) // Subchunk1Size for PCM
-            putShort(1.toShort()) // AudioFormat = PCM
+            putInt(16)
+            putShort(1.toShort())
             putShort(channels.toShort())
             putInt(sampleRate)
             putInt(byteRate)
@@ -52,6 +53,36 @@ object TranslationEngine {
             write(header)
             write(pcmData)
         }.toByteArray()
+    }
+
+    /**
+     * Full pipeline respecting the user's configured provider:
+     * - GEMINI: uses Gemini multimodal audio understanding + translation in one call
+     *   (supports either Gemini API Key or Google OAuth Bearer token).
+     * - GROQ / OPENAI / CUSTOM: transcribes WAV via Whisper, then translates via Google Translate.
+     */
+    fun processWav(
+        wavBytes: ByteArray,
+        prefs: PrefsManager,
+        fallbackApiKey: String
+    ): Pair<String, String> {
+        val targetLang = prefs.resolvedTargetLang()
+        if (prefs.provider == SttProvider.GEMINI) {
+            return transcribeAndTranslateWithGemini(
+                wavBytes = wavBytes,
+                apiKey = prefs.apiKey,
+                oauthToken = prefs.googleOAuthToken,
+                baseUrl = prefs.endpoint,
+                model = prefs.model,
+                targetLang = targetLang
+            )
+        }
+
+        val apiKey = prefs.resolvedApiKey(fallbackApiKey)
+        val transcribed = transcribeWav(wavBytes, apiKey, prefs.endpoint, prefs.model)
+        if (transcribed.isBlank()) return "" to ""
+        val translated = translateText(transcribed, targetLang)
+        return transcribed to translated
     }
 
     fun transcribeWav(
@@ -83,6 +114,73 @@ object TranslationEngine {
             }
             val json = JSONObject(bodyStr)
             return json.optString("text", "").trim()
+        }
+    }
+
+    fun transcribeAndTranslateWithGemini(
+        wavBytes: ByteArray,
+        apiKey: String,
+        oauthToken: String,
+        baseUrl: String,
+        model: String,
+        targetLang: String
+    ): Pair<String, String> {
+        val audioBase64 = Base64.encodeToString(wavBytes, Base64.NO_WRAP)
+        val prompt = """
+            Listen to the audio. Return ONLY a JSON object with two string keys:
+            "original": exact transcription of what was spoken (empty string if silence/noise),
+            "translated": natural translation of "original" into language code "$targetLang".
+        """.trimIndent()
+
+        val payload = JSONObject().apply {
+            put("contents", JSONArray().put(JSONObject().apply {
+                put("parts", JSONArray().apply {
+                    put(JSONObject().put("text", prompt))
+                    put(JSONObject().put("inlineData", JSONObject().apply {
+                        put("mimeType", "audio/wav")
+                        put("data", audioBase64)
+                    }))
+                })
+            }))
+            put("generationConfig", JSONObject().apply {
+                put("responseMimeType", "application/json")
+                put("temperature", 0.1)
+            })
+        }
+
+        val cleanBase = baseUrl.trimEnd('/')
+        val url = "$cleanBase/$model:generateContent"
+
+        val reqBuilder = Request.Builder()
+            .url(url)
+            .post(payload.toString().toRequestBody("application/json".toMediaType()))
+
+        if (apiKey.isNotBlank()) {
+            reqBuilder.header("x-goog-api-key", apiKey)
+        } else if (oauthToken.isNotBlank()) {
+            reqBuilder.header("Authorization", "Bearer $oauthToken")
+        } else {
+            throw IllegalStateException("Missing Gemini API Key or Google OAuth token")
+        }
+
+        client.newCall(reqBuilder.build()).execute().use { response ->
+            val bodyStr = response.body?.string().orEmpty()
+            if (!response.isSuccessful) {
+                throw IllegalStateException("Gemini HTTP ${response.code}: $bodyStr")
+            }
+            val root = JSONObject(bodyStr)
+            val text = root.optJSONArray("candidates")
+                ?.optJSONObject(0)
+                ?.optJSONObject("content")
+                ?.optJSONArray("parts")
+                ?.optJSONObject(0)
+                ?.optString("text", "")
+                .orEmpty()
+                .trim()
+            if (text.isEmpty()) return "" to ""
+            val parsed = JSONObject(text)
+            return parsed.optString("original", "").trim() to
+                parsed.optString("translated", "").trim()
         }
     }
 

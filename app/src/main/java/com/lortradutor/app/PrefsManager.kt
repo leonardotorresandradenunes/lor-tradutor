@@ -26,6 +26,12 @@ enum class SttProvider(
         defaultEndpoint = "https://api.groq.com/openai/v1/audio/transcriptions",
         defaultModel = "whisper-large-v3-turbo"
     ),
+    GEMINI(
+        id = "gemini",
+        label = "Google Gemini (API Key / Conta Google)",
+        defaultEndpoint = "https://generativelanguage.googleapis.com/v1beta/models",
+        defaultModel = "gemini-2.5-flash"
+    ),
     OPENAI(
         id = "openai",
         label = "OpenAI Whisper",
@@ -56,6 +62,14 @@ class PrefsManager(context: Context) {
     var apiKey: String
         get() = prefs.getString(KEY_API_KEY, "")?.trim().orEmpty()
         set(value) = prefs.edit().putString(KEY_API_KEY, value.trim()).apply()
+
+    var googleAccountEmail: String
+        get() = prefs.getString(KEY_GOOGLE_EMAIL, "")?.trim().orEmpty()
+        set(value) = prefs.edit().putString(KEY_GOOGLE_EMAIL, value.trim()).apply()
+
+    var googleOAuthToken: String
+        get() = prefs.getString(KEY_GOOGLE_TOKEN, "")?.trim().orEmpty()
+        set(value) = prefs.edit().putString(KEY_GOOGLE_TOKEN, value.trim()).apply()
 
     var endpoint: String
         get() = prefs.getString(KEY_ENDPOINT, SttProvider.GROQ.defaultEndpoint)?.trim()
@@ -102,9 +116,17 @@ class PrefsManager(context: Context) {
         return if (saved.isNotEmpty()) saved else fallbackConstant
     }
 
+    fun hasValidCredential(fallbackConstant: String): Boolean {
+        if (provider == SttProvider.GEMINI && googleOAuthToken.isNotEmpty()) return true
+        val key = resolvedApiKey(fallbackConstant)
+        return key.isNotBlank() && key != "SUA_CHAVE_API_AQUI"
+    }
+
     companion object {
         private const val KEY_PROVIDER = "stt_provider"
         private const val KEY_API_KEY = "stt_api_key"
+        private const val KEY_GOOGLE_EMAIL = "google_account_email"
+        private const val KEY_GOOGLE_TOKEN = "google_oauth_token"
         private const val KEY_ENDPOINT = "stt_endpoint"
         private const val KEY_MODEL = "stt_model"
         private const val KEY_TARGET_LANG = "target_lang"
