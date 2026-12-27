@@ -1,6 +1,6 @@
 {
-  "versionCode": 3,
-  "versionName": "1.2.0",
-  "apkUrl": "https://drive.google.com/uc?export=download&id=1kOl0TH0DnkA-wMbUVZkH03QdRhDjUxcz",
-  "notes": "Ondas de voz animadas elegantes no lugar do círculo rosa e aviso claro de captura de áudio."
+  "versionCode": 4,
+  "versionName": "1.3.0",
+  "apkUrl": "https://drive.google.com/uc?export=download&id=13lg-5N65csv4nhNoDNXk9Y9Vwf9eDqP2",
+  "notes": "Auto-atualização corrigida: verifica permissão de instalação, fecha a bolha/app ao atualizar e reabre automaticamente ao concluir."
 }

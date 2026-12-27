@@ -551,14 +551,35 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             .setTitle(getString(R.string.update_available_title, update.versionName))
             .setMessage(update.notes.ifBlank { "Nova versão disponível para baixar e instalar." })
             .setPositiveButton(R.string.update_download_install) { _, _ ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+                    !packageManager.canRequestPackageInstalls()
+                ) {
+                    Toast.makeText(this, R.string.update_install_perm, Toast.LENGTH_LONG).show()
+                    startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                            Uri.parse("package:$packageName")
+                        )
+                    )
+                    return@setPositiveButton
+                }
+
                 Toast.makeText(this, R.string.update_downloading, Toast.LENGTH_SHORT).show()
                 lifecycleScope.launch {
                     try {
                         val file = withContext(Dispatchers.IO) {
                             AppUpdater.downloadApk(this@MainActivity, update.apkUrl)
                         }
+                        // Fecha a bolha e o app para o instalador atualizar sem conflito;
+                        // PackageReplacedReceiver reabrirá o app automaticamente após concluir.
+                        stopService(Intent(this@MainActivity, FloatingTranslatorService::class.java))
                         AppUpdater.installApk(this@MainActivity, file)
+                        finishAffinity()
                     } catch (e: Exception) {
+                        // Fallback: abre o link no navegador/Drive para baixar manualmente
+                        runCatching {
+                            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(update.apkUrl)))
+                        }
                         Toast.makeText(
                             this@MainActivity,
                             getString(R.string.msg_error_prefix, e.message ?: "update"),

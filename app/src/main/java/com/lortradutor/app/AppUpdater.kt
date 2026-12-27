@@ -76,6 +76,14 @@ object AppUpdater {
                 body.byteStream().copyTo(out)
             }
         }
+
+        // Verifica assinatura ZIP/APK ('PK') para evitar instalar HTML de página de login/aviso
+        val header = ByteArray(2)
+        apkFile.inputStream().use { it.read(header) }
+        if (header[0] != 0x50.toByte() || header[1] != 0x4B.toByte()) {
+            apkFile.delete()
+            throw IllegalStateException("INVALID_APK_FILE")
+        }
         return apkFile
     }
 
