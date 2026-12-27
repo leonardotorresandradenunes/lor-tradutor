@@ -1,6 +1,6 @@
 {
-  "versionCode": 2,
-  "versionName": "1.1.0",
-  "apkUrl": "https://drive.google.com/uc?export=download&id=1LWTe5MSr4KzzBIHOPkU7jevVvxrOYFJb",
-  "notes": "Correção de crash no Android 14+, login Google nativo, 8 bichinhos virtuais animados com boca falante e menu ao segurar a bolha, e atualização automática."
+  "versionCode": 3,
+  "versionName": "1.2.0",
+  "apkUrl": "https://drive.google.com/uc?export=download&id=1kOl0TH0DnkA-wMbUVZkH03QdRhDjUxcz",
+  "notes": "Ondas de voz animadas elegantes no lugar do círculo rosa e aviso claro de captura de áudio."
 }

@@ -65,5 +65,7 @@
     <string name="update_download_install">Download &amp; Install</string>
     <string name="update_downloading">Downloading update…</string>
     <string name="update_up_to_date">You are on the latest version (%1$s).</string>
+    <string name="msg_mic_mode_hint">Listening via microphone (raise volume or set Groq/Gemini key for internal audio)</string>
+    <string name="msg_internal_mode_hint">Listening to internal media audio…</string>
     <string name="msg_error_prefix">Error: %1$s</string>
 </resources>

@@ -85,7 +85,8 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
     private lateinit var windowManager: WindowManager
     private lateinit var bubbleView: FrameLayout
     private lateinit var avatarImage: ImageView
-    private lateinit var mouthView: View
+    private lateinit var voiceWaveContainer: LinearLayout
+    private lateinit var waveBars: List<View>
     private lateinit var statusBadge: TextView
     private lateinit var bubbleParams: WindowManager.LayoutParams
 
@@ -225,23 +226,42 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
             )
         )
 
-        // Boca animada visível quando o bichinho está falando
-        mouthView = View(this).apply {
+        // Ondas de voz animadas discretas quando o bichinho está falando
+        voiceWaveContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER
             visibility = View.GONE
+            setPadding((6 * density).toInt(), (3 * density).toInt(), (6 * density).toInt(), (3 * density).toInt())
             background = GradientDrawable().apply {
-                shape = GradientDrawable.OVAL
-                setColor(Color.parseColor("#E91E63"))
-                setStroke((1.5f * density).toInt(), Color.WHITE)
+                shape = GradientDrawable.RECTANGLE
+                cornerRadius = 12 * density
+                setColor(Color.parseColor("#CC111827"))
             }
         }
-        val mouthLp = FrameLayout.LayoutParams(
-            (16 * density).toInt(),
-            (10 * density).toInt(),
-            Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-        ).apply {
-            bottomMargin = (18 * density).toInt()
+        waveBars = List(4) { idx ->
+            View(this).apply {
+                background = GradientDrawable().apply {
+                    shape = GradientDrawable.RECTANGLE
+                    cornerRadius = 4 * density
+                    setColor(Color.parseColor("#38BDF8"))
+                }
+                val barLp = LinearLayout.LayoutParams(
+                    (3 * density).toInt(),
+                    (if (idx % 2 == 0) 10 else 14) * density.toInt()
+                ).apply {
+                    marginStart = if (idx == 0) 0 else (3 * density).toInt()
+                }
+                voiceWaveContainer.addView(this, barLp)
+            }
         }
-        bubbleView.addView(mouthView, mouthLp)
+        val waveLp = FrameLayout.LayoutParams(
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            FrameLayout.LayoutParams.WRAP_CONTENT,
+            Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        ).apply {
+            topMargin = (2 * density).toInt()
+        }
+        bubbleView.addView(voiceWaveContainer, waveLp)
 
         statusBadge = TextView(this).apply {
             text = "OFF"
@@ -430,31 +450,31 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun startTalkingAnimation() {
-        mouthView.visibility = View.VISIBLE
+        voiceWaveContainer.visibility = View.VISIBLE
         if (talkAnimator?.isRunning == true) return
 
-        val bounce = ObjectAnimator.ofFloat(bubbleView, View.TRANSLATION_Y, 0f, -12f, 0f).apply {
-            duration = 320
+        val bounce = ObjectAnimator.ofFloat(bubbleView, View.TRANSLATION_Y, 0f, -10f, 0f).apply {
+            duration = 340
             repeatCount = ValueAnimator.INFINITE
             interpolator = AccelerateDecelerateInterpolator()
         }
-        val tilt = ObjectAnimator.ofFloat(avatarImage, View.ROTATION, -6f, 6f).apply {
-            duration = 280
+        val tilt = ObjectAnimator.ofFloat(avatarImage, View.ROTATION, -4f, 4f).apply {
+            duration = 300
             repeatCount = ValueAnimator.INFINITE
             repeatMode = ValueAnimator.REVERSE
         }
-        val mouthOpenY = ObjectAnimator.ofFloat(mouthView, View.SCALE_Y, 0.3f, 1.4f).apply {
-            duration = 140
-            repeatCount = ValueAnimator.INFINITE
-            repeatMode = ValueAnimator.REVERSE
-        }
-        val mouthOpenX = ObjectAnimator.ofFloat(mouthView, View.SCALE_X, 0.85f, 1.15f).apply {
-            duration = 140
-            repeatCount = ValueAnimator.INFINITE
-            repeatMode = ValueAnimator.REVERSE
+        val anims = mutableListOf<android.animation.Animator>(bounce, tilt)
+        waveBars.forEachIndexed { index, bar ->
+            anims.add(
+                ObjectAnimator.ofFloat(bar, View.SCALE_Y, 0.4f, 1.35f).apply {
+                    duration = 220L + (index * 55L)
+                    repeatCount = ValueAnimator.INFINITE
+                    repeatMode = ValueAnimator.REVERSE
+                }
+            )
         }
         talkAnimator = AnimatorSet().apply {
-            playTogether(bounce, tilt, mouthOpenY, mouthOpenX)
+            playTogether(anims)
             start()
         }
     }
@@ -462,9 +482,8 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
     private fun stopTalkingAnimation() {
         talkAnimator?.cancel()
         talkAnimator = null
-        mouthView.visibility = View.GONE
-        mouthView.scaleX = 1f
-        mouthView.scaleY = 1f
+        voiceWaveContainer.visibility = View.GONE
+        waveBars.forEach { it.scaleY = 1f }
         if (::bubbleView.isInitialized) bubbleView.translationY = 0f
         if (::avatarImage.isInitialized) avatarImage.rotation = 0f
     }
@@ -532,6 +551,7 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
         statusBadge.background = createPillDrawable(activeColor)
 
         if (prefs.shouldUseDeviceGoogleSpeech(STT_API_KEY)) {
+            showOrUpdateSubtitle(prefs.mascot.label, getString(R.string.msg_mic_mode_hint))
             startGoogleDeviceSpeechLoop()
             return
         }
@@ -539,12 +559,17 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
         val projection = mediaProjection
         if (projection == null) {
             Log.w(TAG, "MediaProjection not initialized")
+            showOrUpdateSubtitle(prefs.mascot.label, getString(R.string.msg_mic_mode_hint))
             startGoogleDeviceSpeechLoop()
             return
         }
 
+        showOrUpdateSubtitle(prefs.mascot.label, getString(R.string.msg_internal_mode_hint))
+
         val config = AudioPlaybackCaptureConfiguration.Builder(projection)
             .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
+            .addMatchingUsage(AudioAttributes.USAGE_GAME)
+            .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
             .build()
 
         val audioFormat = AudioFormat.Builder()
