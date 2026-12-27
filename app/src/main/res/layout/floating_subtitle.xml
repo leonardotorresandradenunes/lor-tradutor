@@ -53,4 +53,18 @@
         android:textSize="14sp"
         android:textStyle="bold" />
 
+    <TextView
+        android:id="@+id/btnSubUseMic"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="8dp"
+        android:background="@drawable/subtitle_button_bg"
+        android:paddingHorizontal="16dp"
+        android:paddingVertical="10dp"
+        android:text="@string/btn_use_mic"
+        android:textColor="#0B1F3A"
+        android:textSize="14sp"
+        android:textStyle="bold"
+        android:visibility="gone" />
+
 </LinearLayout>

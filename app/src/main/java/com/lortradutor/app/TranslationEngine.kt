@@ -1,6 +1,7 @@
 package com.lortradutor.app
 
-import android.util.Base64
+import okhttp3.FormBody
+import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
@@ -8,212 +9,213 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.ByteArrayOutputStream
-import java.net.URLEncoder
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
+data class Translation(val text: String, val sourceLang: String) {
+    /**
+     * Verdadeiro quando a fala já estava no idioma de destino. O idioma detectado erra em frases
+     * curtas, então o texto também precisa ter ficado igual.
+     */
+    fun isUnchangedFrom(original: String, targetLang: String): Boolean =
+        sourceLang.substringBefore('-').equals(targetLang.substringBefore('-'), ignoreCase = true) &&
+            letters(text) == letters(original)
+
+    private fun letters(value: String) = value.filter { it.isLetterOrDigit() }.lowercase()
+}
+
+data class Subtitle(
+    val startMs: Long,
+    val endMs: Long,
+    val original: String,
+    val translated: String
+)
+
+data class MediaTranslation(
+    val original: String,
+    val translated: String,
+    val subtitles: List<Subtitle>
+)
+
+/** Coordena tudo: a IA da pessoa transcreve e o Google Tradutor traduz. */
 object TranslationEngine {
+
+    private const val TRANSLATE_URL = "https://translate.googleapis.com/translate_a/single"
+    private const val MAX_TRANSLATE_CHARS = 1800
 
     private val client = OkHttpClient.Builder()
         .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(45, TimeUnit.SECONDS)
-        .writeTimeout(45, TimeUnit.SECONDS)
+        .readTimeout(60, TimeUnit.SECONDS)
+        .writeTimeout(60, TimeUnit.SECONDS)
         .build()
 
-    fun pcmToWav(
-        pcmData: ByteArray,
-        sampleRate: Int = 16000,
-        channels: Int = 1,
-        bitsPerSample: Int = 16
-    ): ByteArray {
-        val byteRate = sampleRate * channels * bitsPerSample / 8
-        val blockAlign = (channels * bitsPerSample / 8).toShort()
-        val dataSize = pcmData.size
-        val chunkSize = 36 + dataSize
-
-        val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN).apply {
-            put("RIFF".toByteArray(Charsets.US_ASCII))
-            putInt(chunkSize)
-            put("WAVE".toByteArray(Charsets.US_ASCII))
-            put("fmt ".toByteArray(Charsets.US_ASCII))
-            putInt(16)
-            putShort(1.toShort())
-            putShort(channels.toShort())
-            putInt(sampleRate)
-            putInt(byteRate)
-            putShort(blockAlign)
-            putShort(bitsPerSample.toShort())
-            put("data".toByteArray(Charsets.US_ASCII))
-            putInt(dataSize)
-        }.array()
-
-        return ByteArrayOutputStream(44 + dataSize).apply {
-            write(header)
-            write(pcmData)
-        }.toByteArray()
+    fun transcribe(pcm: ByteArray, prefs: PrefsManager, withTimestamps: Boolean = false): Transcript {
+        val wav = PcmAudio.toWav(pcm)
+        return when (val provider = prefs.effectiveProvider()) {
+            SttProvider.GEMINI ->
+                GeminiClient.shared.transcribe(
+                    wav, prefs.apiKey, prefs.geminiModel, withTimestamps,
+                    retryIfEmpty = pcm.size > 1000 * PcmAudio.BYTES_PER_MS
+                )
+            else -> transcribeWithWhisper(
+                wav, prefs.apiKey, prefs.endpointFor(provider), prefs.modelFor(provider)
+            )
+        }
     }
 
-    /**
-     * Full pipeline respecting the user's configured provider:
-     * - GEMINI: uses Gemini multimodal audio understanding + translation in one call
-     *   (supports either Gemini API Key or Google OAuth Bearer token).
-     * - GROQ / OPENAI / CUSTOM: transcribes WAV via Whisper, then translates via Google Translate.
-     */
-    fun processWav(
-        wavBytes: ByteArray,
+    /** Transcreve e traduz um arquivo inteiro, em partes. Com [timed], devolve legendas. */
+    fun translateMedia(
+        pcm: ByteArray,
         prefs: PrefsManager,
-        fallbackApiKey: String
-    ): Pair<String, String> {
-        val targetLang = prefs.resolvedTargetLang()
-        if (prefs.provider == SttProvider.GEMINI) {
-            return transcribeAndTranslateWithGemini(
-                wavBytes = wavBytes,
-                apiKey = prefs.apiKey,
-                oauthToken = prefs.googleOAuthToken,
-                baseUrl = prefs.endpoint,
-                model = prefs.model,
-                targetLang = targetLang
-            )
-        }
-
-        val apiKey = prefs.resolvedApiKey(fallbackApiKey)
-        val transcribed = transcribeWav(wavBytes, apiKey, prefs.endpoint, prefs.model)
-        if (transcribed.isBlank()) return "" to ""
-        val translated = translateText(transcribed, targetLang)
-        return transcribed to translated
-    }
-
-    fun transcribeWav(
-        wavBytes: ByteArray,
-        apiKey: String,
-        endpoint: String,
-        model: String
-    ): String {
-        val requestBody = MultipartBody.Builder()
-            .setType(MultipartBody.FORM)
-            .addFormDataPart(
-                "file",
-                "audio.wav",
-                wavBytes.toRequestBody("audio/wav".toMediaType())
-            )
-            .addFormDataPart("model", model)
-            .build()
-
-        val request = Request.Builder()
-            .url(endpoint)
-            .header("Authorization", "Bearer $apiKey")
-            .post(requestBody)
-            .build()
-
-        client.newCall(request).execute().use { response ->
-            val bodyStr = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                throw IllegalStateException("STT HTTP ${response.code}: $bodyStr")
+        timed: Boolean,
+        onProgress: (Int) -> Unit
+    ): MediaTranslation {
+        val target = prefs.resolvedTargetLang()
+        val originals = mutableListOf<String>()
+        val translations = mutableListOf<String>()
+        val subtitles = mutableListOf<Subtitle>()
+        val ranges = PcmAudio.split(pcm)
+        ranges.forEachIndexed { index, range ->
+            onProgress(index * 100 / ranges.size)
+            val transcript = transcribe(pcm.copyOfRange(range.first, range.last + 1), prefs, timed)
+                .shifted((range.first / PcmAudio.BYTES_PER_MS).toLong())
+            if (transcript.text.isNotBlank()) {
+                originals += transcript.text
+                if (timed && transcript.segments.isNotEmpty()) {
+                    val lines = translateLines(transcript.segments.map { it.text }, target)
+                    transcript.segments.forEachIndexed { i, s ->
+                        subtitles += Subtitle(s.startMs, s.endMs, s.text, lines[i])
+                    }
+                    translations += lines.joinToString(" ")
+                } else {
+                    translations += translate(transcript.text, target).text
+                }
             }
-            val json = JSONObject(bodyStr)
-            return json.optString("text", "").trim()
         }
+        return MediaTranslation(originals.joinToString(" "), translations.joinToString(" "), subtitles)
     }
 
-    fun transcribeAndTranslateWithGemini(
-        wavBytes: ByteArray,
-        apiKey: String,
-        oauthToken: String,
-        baseUrl: String,
-        model: String,
-        targetLang: String
-    ): Pair<String, String> {
-        val audioBase64 = Base64.encodeToString(wavBytes, Base64.NO_WRAP)
-        val prompt = """
-            Listen to the audio. Return ONLY a JSON object with two string keys:
-            "original": exact transcription of what was spoken (empty string if silence/noise),
-            "translated": natural translation of "original" into language code "$targetLang".
-        """.trimIndent()
+    fun translate(text: String, targetLang: String): Translation {
+        val pieces = splitText(text.trim(), MAX_TRANSLATE_CHARS)
+        if (pieces.isEmpty()) return Translation("", "")
+        val done = pieces.map { requestTranslation(it, targetLang) }
+        return Translation(done.joinToString(" ") { it.text }, done.first().sourceLang)
+    }
 
-        val payload = JSONObject().apply {
-            put("contents", JSONArray().put(JSONObject().apply {
-                put("parts", JSONArray().apply {
-                    put(JSONObject().put("text", prompt))
-                    put(JSONObject().put("inlineData", JSONObject().apply {
-                        put("mimeType", "audio/wav")
-                        put("data", audioBase64)
-                    }))
-                })
-            }))
-            put("generationConfig", JSONObject().apply {
-                put("responseMimeType", "application/json")
-                put("temperature", 0.1)
-            })
-        }
-
-        val cleanBase = baseUrl.trimEnd('/')
-        val url = "$cleanBase/$model:generateContent"
-
-        val reqBuilder = Request.Builder()
-            .url(url)
-            .post(payload.toString().toRequestBody("application/json".toMediaType()))
-
-        if (apiKey.isNotBlank()) {
-            reqBuilder.header("x-goog-api-key", apiKey)
-        } else if (oauthToken.isNotBlank()) {
-            reqBuilder.header("Authorization", "Bearer $oauthToken")
-        } else {
-            throw IllegalStateException("Missing Gemini API Key or Google OAuth token")
-        }
-
-        client.newCall(reqBuilder.build()).execute().use { response ->
-            val bodyStr = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                throw IllegalStateException("Gemini HTTP ${response.code}: $bodyStr")
+    /** Traduz várias linhas mantendo a ordem: uma linha de entrada, uma de saída. */
+    fun translateLines(lines: List<String>, targetLang: String): List<String> {
+        val result = mutableListOf<String>()
+        val batch = mutableListOf<String>()
+        fun flush() {
+            if (batch.isEmpty()) return
+            val joined = requestTranslation(batch.joinToString("\n"), targetLang).text.split("\n")
+            result += if (joined.size == batch.size) {
+                joined.map { it.trim() }
+            } else {
+                batch.map { requestTranslation(it, targetLang).text }
             }
-            val root = JSONObject(bodyStr)
-            val text = root.optJSONArray("candidates")
-                ?.optJSONObject(0)
-                ?.optJSONObject("content")
-                ?.optJSONArray("parts")
-                ?.optJSONObject(0)
-                ?.optString("text", "")
-                .orEmpty()
-                .trim()
-            if (text.isEmpty()) return "" to ""
-            val parsed = JSONObject(text)
-            return parsed.optString("original", "").trim() to
-                parsed.optString("translated", "").trim()
+            batch.clear()
         }
+        for (line in lines.map { it.replace('\n', ' ').trim() }) {
+            if (batch.sumOf { it.length + 1 } + line.length > MAX_TRANSLATE_CHARS) flush()
+            batch += line
+        }
+        flush()
+        return result
     }
 
-    fun translateText(text: String, targetLang: String): String {
-        val trimmed = text.trim()
-        if (trimmed.isEmpty()) return ""
+    internal fun splitText(text: String, max: Int): List<String> {
+        val parts = mutableListOf<String>()
+        var rest = text
+        while (rest.length > max) {
+            val window = rest.substring(0, max)
+            val cut = listOf(
+                window.lastIndexOf('\n'),
+                window.lastIndexOfAny(charArrayOf('.', '!', '?', '。', '！', '？')),
+                window.lastIndexOf(' ')
+            ).firstOrNull { it > max / 3 }?.plus(1) ?: max
+            parts += rest.substring(0, cut).trim()
+            rest = rest.substring(cut).trim()
+        }
+        if (rest.isNotEmpty()) parts += rest
+        return parts
+    }
 
-        val encoded = URLEncoder.encode(trimmed, "UTF-8")
-        val url = "https://translate.googleapis.com/translate_a/single" +
-            "?client=gtx&sl=auto&tl=$targetLang&dt=t&q=$encoded"
-
+    private fun requestTranslation(text: String, targetLang: String): Translation {
+        val url = TRANSLATE_URL.toHttpUrl().newBuilder()
+            .addQueryParameter("client", "gtx")
+            .addQueryParameter("sl", "auto")
+            .addQueryParameter("tl", targetLang)
+            .addQueryParameter("dt", "t")
+            .build()
         val request = Request.Builder()
             .url(url)
             .header("User-Agent", "Mozilla/5.0")
-            .get()
+            .post(FormBody.Builder().add("q", text).build())
             .build()
+        return parseTranslation(execute(request) { code, _ ->
+            ApiException(
+                if (code == 429) ApiErrorKind.QUOTA else ApiErrorKind.OTHER,
+                "Google Translate HTTP $code"
+            )
+        })
+    }
 
-        client.newCall(request).execute().use { response ->
-            val bodyStr = response.body?.string().orEmpty()
-            if (!response.isSuccessful) {
-                throw IllegalStateException("Translate HTTP ${response.code}: $bodyStr")
+    internal fun parseTranslation(body: String): Translation {
+        val root = JSONArray(body)
+        val sentences = root.optJSONArray(0) ?: JSONArray()
+        val sb = StringBuilder()
+        for (i in 0 until sentences.length()) {
+            val sentence = sentences.optJSONArray(i) ?: continue
+            if (!sentence.isNull(0)) sb.append(sentence.optString(0))
+        }
+        return Translation(sb.toString().trim(), if (root.isNull(2)) "" else root.optString(2))
+    }
+
+    private fun transcribeWithWhisper(
+        wav: ByteArray,
+        apiKey: String,
+        endpoint: String,
+        model: String
+    ): Transcript {
+        if (apiKey.isBlank()) throw ApiException(ApiErrorKind.MISSING_KEY, "Missing API key")
+        val body = MultipartBody.Builder()
+            .setType(MultipartBody.FORM)
+            .addFormDataPart("file", "audio.wav", wav.toRequestBody("audio/wav".toMediaType()))
+            .addFormDataPart("model", model)
+            .addFormDataPart("response_format", "verbose_json")
+            .build()
+        val request = Request.Builder()
+            .url(endpoint)
+            .header("Authorization", "Bearer $apiKey")
+            .post(body)
+            .build()
+        val json = JSONObject(execute(request, GeminiClient::errorFor))
+        val segments = json.optJSONArray("segments") ?: JSONArray()
+        return Transcript(
+            json.optString("text").trim(),
+            (0 until segments.length()).mapNotNull { i ->
+                val s = segments.optJSONObject(i) ?: return@mapNotNull null
+                Segment(
+                    (s.optDouble("start", 0.0) * 1000).toLong(),
+                    (s.optDouble("end", 0.0) * 1000).toLong(),
+                    s.optString("text").trim()
+                )
             }
-            val rootArray = JSONArray(bodyStr)
-            val sentences = rootArray.optJSONArray(0) ?: return ""
-            val sb = StringBuilder()
-            for (i in 0 until sentences.length()) {
-                val sentenceArr = sentences.optJSONArray(i) ?: continue
-                val part = sentenceArr.optString(0, "")
-                if (part.isNotEmpty()) {
-                    sb.append(part)
-                }
+        )
+    }
+
+    private fun execute(request: Request, onError: (Int, String) -> ApiException): String {
+        try {
+            client.newCall(request).execute().use { response ->
+                val body = response.body?.string().orEmpty()
+                if (!response.isSuccessful) throw onError(response.code, body)
+                return body
             }
-            return sb.toString().trim()
+        } catch (e: ApiException) {
+            throw e
+        } catch (e: IOException) {
+            throw ApiException(ApiErrorKind.NETWORK, e.message ?: "network", e)
         }
     }
 }

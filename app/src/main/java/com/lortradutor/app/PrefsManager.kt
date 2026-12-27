@@ -68,12 +68,13 @@ enum class MascotType(
         greetingEn = "LOR Orb active! Press play anytime."
     );
 
-    fun defaultPitch(): Float = when (this) {
-        JENIFFER, JENIFFER_PETER_PAN -> 1.05f
-        PETER_PAN -> 1.25f
-        FOX, CAT -> 1.12f
-        LOR_BOT -> 0.94f
-        OWL, ORB -> 1.0f
+    /** Voz natural que combina com o mascote. */
+    fun naturalVoice(): String = when (this) {
+        JENIFFER, JENIFFER_PETER_PAN -> "Aoede"
+        PETER_PAN, FOX -> "Puck"
+        CAT -> "Leda"
+        LOR_BOT, OWL -> "Charon"
+        ORB -> "Sulafat"
     }
 
     fun greeting(): String =
@@ -104,7 +105,7 @@ enum class SttProvider(
 ) {
     GOOGLE_DEVICE(
         id = "google_device",
-        label = "Conta Google / Aparelho (Grátis, sem chave)",
+        label = "Reconhecimento do aparelho (só microfone)",
         defaultEndpoint = "",
         defaultModel = "google-speech"
     ),
@@ -116,9 +117,9 @@ enum class SttProvider(
     ),
     GEMINI(
         id = "gemini",
-        label = "Google Gemini (API Key / Conta Google)",
+        label = "Google Gemini (sua conta Google)",
         defaultEndpoint = "https://generativelanguage.googleapis.com/v1beta/models",
-        defaultModel = "gemini-2.5-flash"
+        defaultModel = ""
     ),
     OPENAI(
         id = "openai",
@@ -135,16 +136,28 @@ enum class SttProvider(
 
     companion object {
         fun fromId(id: String?): SttProvider =
-            entries.firstOrNull { it.id == id } ?: GROQ
+            entries.firstOrNull { it.id == id } ?: GEMINI
+
+        /** Descobre de quem é a chave pelo começo dela. Chaves novas do Google começam com "AQ.". */
+        fun fromApiKey(key: String): SttProvider? = when {
+            key.startsWith("AIza") || key.startsWith("AQ.") -> GEMINI
+            key.startsWith("gsk_") -> GROQ
+            key.startsWith("sk-") -> OPENAI
+            else -> null
+        }
     }
 }
 
+/**
+ * Preferências do app. Não renomeie o arquivo nem as chaves abaixo: é isso que mantém a chave
+ * de API e a conta vinculada de cada pessoa quando o app é atualizado.
+ */
 class PrefsManager(context: Context) {
 
     private val prefs = context.getSharedPreferences("lor_tradutor_prefs", Context.MODE_PRIVATE)
 
     var provider: SttProvider
-        get() = SttProvider.fromId(prefs.getString(KEY_PROVIDER, SttProvider.GROQ.id))
+        get() = SttProvider.fromId(prefs.getString(KEY_PROVIDER, SttProvider.GEMINI.id))
         set(value) = prefs.edit().putString(KEY_PROVIDER, value.id).apply()
 
     var apiKey: String
@@ -155,9 +168,20 @@ class PrefsManager(context: Context) {
         get() = prefs.getString(KEY_GOOGLE_EMAIL, "")?.trim().orEmpty()
         set(value) = prefs.edit().putString(KEY_GOOGLE_EMAIL, value.trim()).apply()
 
-    var googleOAuthToken: String
-        get() = prefs.getString(KEY_GOOGLE_TOKEN, "")?.trim().orEmpty()
-        set(value) = prefs.edit().putString(KEY_GOOGLE_TOKEN, value.trim()).apply()
+    /** Modelo do Gemini escolhido pela pessoa. Vazio = automático. */
+    var geminiModel: String
+        get() = prefs.getString(KEY_GEMINI_MODEL, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_GEMINI_MODEL, value).apply()
+
+    /** Usa a voz natural da IA quando a chave é do Google. */
+    var naturalVoiceEnabled: Boolean
+        get() = prefs.getBoolean(KEY_NATURAL_VOICE, true)
+        set(value) = prefs.edit().putBoolean(KEY_NATURAL_VOICE, value).apply()
+
+    /** Nome da voz natural. Vazio = a voz do mascote. */
+    var naturalVoiceName: String
+        get() = prefs.getString(KEY_NATURAL_VOICE_NAME, "").orEmpty()
+        set(value) = prefs.edit().putString(KEY_NATURAL_VOICE_NAME, value).apply()
 
     var endpoint: String
         get() = prefs.getString(KEY_ENDPOINT, SttProvider.GROQ.defaultEndpoint)?.trim()
@@ -178,7 +202,7 @@ class PrefsManager(context: Context) {
         set(value) = prefs.edit().putString(KEY_OUTPUT_MODE, value.value).apply()
 
     var speechRate: Float
-        get() = prefs.getFloat(KEY_SPEECH_RATE, 1.15f)
+        get() = prefs.getFloat(KEY_SPEECH_RATE, 1.0f)
         set(value) = prefs.edit().putFloat(KEY_SPEECH_RATE, value).apply()
 
     var mascot: MascotType
@@ -188,10 +212,6 @@ class PrefsManager(context: Context) {
     var liveMicMode: Boolean
         get() = prefs.getBoolean(KEY_LIVE_MIC_MODE, false)
         set(value) = prefs.edit().putBoolean(KEY_LIVE_MIC_MODE, value).apply()
-
-    var ttsVoiceName: String
-        get() = prefs.getString(KEY_TTS_VOICE, "")?.trim().orEmpty()
-        set(value) = prefs.edit().putString(KEY_TTS_VOICE, value.trim()).apply()
 
     fun resolvedTargetLang(): String {
         val custom = targetLang
@@ -211,59 +231,34 @@ class PrefsManager(context: Context) {
         }
     }
 
-    fun resolvedApiKey(fallbackConstant: String): String {
-        val saved = apiKey
-        return if (saved.isNotEmpty()) saved else fallbackConstant
+    val hasApiKey: Boolean get() = apiKey.isNotEmpty()
+
+    /**
+     * Provedor de verdade desta chave. É calculado na hora, sem regravar nada, para que uma
+     * atualização nunca mexa na chave nem na conta que a pessoa já salvou.
+     */
+    fun effectiveProvider(): SttProvider {
+        if (provider == SttProvider.CUSTOM) return SttProvider.CUSTOM
+        return SttProvider.fromApiKey(apiKey)
+            ?: provider.takeUnless { it == SttProvider.GOOGLE_DEVICE }
+            ?: SttProvider.GEMINI
     }
 
-    fun autoConfigureFromApiKey(rawKey: String) {
-        val k = rawKey.trim()
-        apiKey = k
-        if (k.isEmpty()) return
-        when {
-            k.startsWith("AIza") -> {
-                provider = SttProvider.GEMINI
-                endpoint = SttProvider.GEMINI.defaultEndpoint
-                model = SttProvider.GEMINI.defaultModel
-            }
-            k.startsWith("gsk_") -> {
-                provider = SttProvider.GROQ
-                endpoint = SttProvider.GROQ.defaultEndpoint
-                model = SttProvider.GROQ.defaultModel
-            }
-            k.startsWith("sk-") -> {
-                provider = SttProvider.OPENAI
-                endpoint = SttProvider.OPENAI.defaultEndpoint
-                model = SttProvider.OPENAI.defaultModel
-            }
-            provider == SttProvider.GOOGLE_DEVICE -> {
-                provider = SttProvider.GROQ
-                endpoint = SttProvider.GROQ.defaultEndpoint
-                model = SttProvider.GROQ.defaultModel
-            }
-        }
-    }
+    fun endpointFor(target: SttProvider): String =
+        if (target == SttProvider.CUSTOM) endpoint else target.defaultEndpoint
 
-    fun hasValidCredential(fallbackConstant: String): Boolean {
-        if (provider == SttProvider.GOOGLE_DEVICE && apiKey.isBlank()) return true
-        if (provider == SttProvider.GEMINI && googleOAuthToken.isNotEmpty()) return true
-        if (googleAccountEmail.isNotEmpty() && apiKey.isBlank()) return true
-        val key = resolvedApiKey(fallbackConstant)
-        return key.isNotBlank() && key != "SUA_CHAVE_API_AQUI"
-    }
+    fun modelFor(target: SttProvider): String =
+        if (target == SttProvider.CUSTOM) model else target.defaultModel
 
-    fun shouldUseDeviceGoogleSpeech(fallbackConstant: String): Boolean {
-        val key = resolvedApiKey(fallbackConstant)
-        if (key.isNotBlank() && key != "SUA_CHAVE_API_AQUI") return false
-        if (provider == SttProvider.GEMINI && googleOAuthToken.isNotEmpty()) return false
-        return true
-    }
+    fun resolvedNaturalVoice(): String = naturalVoiceName.ifEmpty { mascot.naturalVoice() }
 
     companion object {
         private const val KEY_PROVIDER = "stt_provider"
         private const val KEY_API_KEY = "stt_api_key"
         private const val KEY_GOOGLE_EMAIL = "google_account_email"
-        private const val KEY_GOOGLE_TOKEN = "google_oauth_token"
+        private const val KEY_GEMINI_MODEL = "gemini_model"
+        private const val KEY_NATURAL_VOICE = "natural_voice"
+        private const val KEY_NATURAL_VOICE_NAME = "natural_voice_name"
         private const val KEY_ENDPOINT = "stt_endpoint"
         private const val KEY_MODEL = "stt_model"
         private const val KEY_TARGET_LANG = "target_lang"
@@ -271,6 +266,5 @@ class PrefsManager(context: Context) {
         private const val KEY_SPEECH_RATE = "speech_rate"
         private const val KEY_MASCOT = "mascot_type"
         private const val KEY_LIVE_MIC_MODE = "live_mic_mode"
-        private const val KEY_TTS_VOICE = "tts_voice_name"
     }
 }

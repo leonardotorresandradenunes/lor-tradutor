@@ -1,49 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">LOR Tradutor</string>
-    <string name="subtitle">Tradutor em tempo real de áudio, vídeo e texto</string>
 
-    <string name="section_bubble_title">Bolha Tradutora Flutuante</string>
-    <string name="section_bubble_desc">Captura o áudio interno de WhatsApp, Telegram, YouTube, Reels e outros apps, traduzindo em texto e voz no alto-falante, fone com fio ou Bluetooth.</string>
-    <string name="btn_start_bubble">Iniciar Bolha Tradutora</string>
-    <string name="btn_stop_service">Parar Serviço</string>
     <string name="btn_change_mascot">Trocar</string>
     <string name="title_choose_mascot">Escolher Bichinho Virtual</string>
 
-    <string name="section_file_title">Traduzir Arquivo (Áudio / Vídeo)</string>
-    <string name="section_file_desc">Selecione um áudio ou vídeo (ou compartilhe direto do WhatsApp/Telegram) para transcrever, traduzir e ouvir a voz traduzida.</string>
-    <string name="btn_pick_file">Escolher Áudio ou Vídeo</string>
-    <string name="processing_file">Processando arquivo…</string>
 
-    <string name="section_text_title">Traduzir Texto (Texto + Voz)</string>
-    <string name="hint_text_input">Digite ou cole o texto para traduzir e falar…</string>
-    <string name="btn_translate_text">Traduzir e Falar</string>
 
-    <string name="btn_settings">Configurações</string>
     <string name="label_original">Original</string>
     <string name="label_translated">Traduzido</string>
 
-    <string name="settings_title">Configurações do Tradutor</string>
-    <string name="settings_mascot">Bichinho Virtual (Mascote)</string>
-    <string name="settings_google_account">Conta Google</string>
-    <string name="settings_google_not_signed_in">Não conectado</string>
-    <string name="settings_google_signed_in">Conectado: %1$s</string>
-    <string name="btn_google_sign_in">Entrar com Google</string>
-    <string name="btn_google_sign_out">Desconectar</string>
-    <string name="msg_google_sign_in_ok">Conta Google conectada: %1$s</string>
-    <string name="msg_google_sign_in_fail">Falha no login Google: %1$s</string>
-    <string name="settings_provider">Provedor de IA / Transcrição</string>
-    <string name="settings_api_key">Chave de API / Token (Groq, Gemini ou OpenAI)</string>
-    <string name="settings_api_key_hint">Cole sua chave de API ou token aqui</string>
-    <string name="settings_endpoint">URL do Endpoint STT</string>
-    <string name="settings_model">Modelo STT</string>
-    <string name="settings_target_lang">Idioma de Destino (vazio = padrão do aparelho)</string>
-    <string name="settings_output_mode">Modo de Saída</string>
-    <string name="output_both">Texto + Voz (Ao mesmo tempo)</string>
-    <string name="output_audio">Somente Voz (TTS)</string>
-    <string name="output_text">Somente Texto (Legenda)</string>
-    <string name="settings_speech_rate">Velocidade da Voz: %1$.2fx</string>
-    <string name="btn_save">Salvar</string>
     <string name="btn_cancel">Cancelar</string>
 
     <string name="notif_channel_name">Serviço LOR Tradutor</string>
@@ -52,7 +18,6 @@
 
     <string name="msg_overlay_needed">Ative a permissão "Sobrepor a outros apps" e tente novamente.</string>
     <string name="msg_audio_perm_needed">A permissão de áudio é necessária para capturar o som interno.</string>
-    <string name="msg_missing_api_key">Configure sua chave de API (Groq/OpenAI) em Configurações primeiro.</string>
     <string name="msg_service_stopped">Serviço tradutor encerrado.</string>
     <string name="msg_no_audio_track">Nenhuma faixa de áudio encontrada no arquivo.</string>
     <string name="menu_capture_screen">Traduzir Tela (Print)</string>
@@ -61,19 +26,93 @@
     <string name="menu_toggle_audio_mic">Modo: Conversa ao Vivo (Trocar p/ Interno)</string>
     <string name="menu_mascot_talk">Falar com Mascote</string>
     <string name="menu_change_mascot">Trocar Avatar</string>
-    <string name="menu_open_settings">Configurar IA / Chave</string>
     <string name="menu_close_bubble">Fechar Bolha</string>
-    <string name="msg_internal_needs_key">Áudio interno precisa de uma chave Groq ou Gemini (grátis) em ⚙️ Configurar IA, ou ative Conversa ao Vivo (Mic).</string>
     <string name="msg_screen_no_text">Nenhum texto legível encontrado na tela.</string>
     <string name="msg_copied">Tradução copiada!</string>
-    <string name="msg_file_needs_ai_key">Para transcrever arquivos de áudio/vídeo, informe uma chave Groq ou Gemini nas Configurações. A bolha ao vivo funciona grátis pelo Google!</string>
     <string name="btn_check_update">Verificar Atualizações</string>
     <string name="update_available_title">Atualização Disponível (%1$s)</string>
     <string name="update_download_install">Baixar e Instalar</string>
     <string name="update_downloading">Baixando atualização…</string>
     <string name="update_install_perm">Ative "Instalar apps desconhecidos" para o LOR Tradutor e tente atualizar novamente.</string>
     <string name="update_up_to_date">Você já está na versão mais recente (%1$s).</string>
-    <string name="msg_mic_mode_hint">Ouvindo pelo microfone (aumente o volume ou use chave Groq/Gemini para áudio interno)</string>
-    <string name="msg_internal_mode_hint">Capturando áudio interno de mídia…</string>
     <string name="msg_error_prefix">Erro: %1$s</string>
+
+    <string name="subtitle">Áudio, vídeo e texto no seu idioma</string>
+    <string name="status_connected">Sua IA do Google está conectada</string>
+    <string name="status_connected_other">Sua IA está conectada (%1$s)</string>
+    <string name="status_disconnected">Conecte sua conta Google para traduzir áudio e vídeo</string>
+    <string name="btn_connect">Conectar</string>
+    <string name="section_live_title">Tradução ao vivo</string>
+    <string name="section_live_desc">A bolha escuta o que está tocando no celular e mostra e fala a tradução.</string>
+    <string name="btn_start_bubble">Iniciar bolha</string>
+    <string name="btn_stop_service">Parar</string>
+    <string name="source_internal">Som do celular</string>
+    <string name="source_mic">Microfone</string>
+    <string name="target_language">Traduzir para</string>
+    <string name="target_device">Idioma do aparelho (%1$s)</string>
+    <string name="section_file_title">Áudio ou vídeo</string>
+    <string name="section_file_desc">No WhatsApp, segure o áudio e toque em Compartilhar → LOR Tradutor. Vídeos abrem com legenda e voz traduzidas.</string>
+    <string name="btn_pick_file">Escolher arquivo</string>
+    <string name="processing_file">Ouvindo e traduzindo… %1$d%%</string>
+    <string name="section_text_title">Texto</string>
+    <string name="hint_text_input">Digite ou cole o texto</string>
+    <string name="btn_translate_text">Traduzir</string>
+    <string name="btn_listen">Ouvir</string>
+    <string name="btn_copy">Copiar</string>
+    <string name="btn_share">Compartilhar</string>
+    <string name="btn_close">Fechar</string>
+    <string name="settings_ai">Sua IA do Google</string>
+    <string name="settings_ai_desc">Cada pessoa usa a própria conta. A IA ouve e fala; quem traduz é o Google Tradutor.</string>
+    <string name="account_none">1. Escolha sua conta Google</string>
+    <string name="account_linked">Conta: %1$s</string>
+    <string name="btn_choose_account">Escolher</string>
+    <string name="btn_change_account">Trocar</string>
+    <string name="key_none">2. Crie sua chave grátis e copie. Ao voltar, o app conecta sozinho.</string>
+    <string name="key_saved">Chave salva (final %1$s)</string>
+    <string name="btn_get_key">Criar ou copiar minha chave</string>
+    <string name="hint_key">Ou cole a chave aqui</string>
+    <string name="btn_test_key">Testar e salvar</string>
+    <string name="key_testing">Testando a chave…</string>
+    <string name="key_ok">Chave testada e salva.</string>
+    <string name="key_saved_untested">Chave salva (%1$s).</string>
+    <string name="key_kept">A chave não foi trocada.</string>
+    <string name="btn_remove_key">Remover chave</string>
+    <string name="confirm_remove_key">Remover a chave deste aparelho?</string>
+    <string name="settings_gemini_model">Versão do Gemini para ouvir</string>
+    <string name="model_auto">Automática (recomendado)</string>
+    <string name="settings_translation">Tradução</string>
+    <string name="settings_output_mode">Mostrar tradução como</string>
+    <string name="output_both">Texto e voz</string>
+    <string name="output_audio">Só voz</string>
+    <string name="output_text">Só texto</string>
+    <string name="settings_voice">Voz</string>
+    <string name="settings_natural_voice">Voz natural da IA</string>
+    <string name="settings_natural_voice_desc">Se o limite grátis acabar, o app usa a voz do aparelho.</string>
+    <string name="settings_voice_name">Quem fala</string>
+    <string name="voice_mascot">Voz do mascote (%1$s)</string>
+    <string name="settings_speech_rate">Velocidade: %1$.2fx</string>
+    <string name="voice_sample">Oi! É assim que eu vou falar as suas traduções.</string>
+    <string name="settings_custom">Usar servidor próprio (compatível com OpenAI)</string>
+    <string name="settings_endpoint">Endereço do servidor</string>
+    <string name="settings_model">Modelo</string>
+    <string name="menu_open_settings">Configurações</string>
+    <string name="msg_need_key">Conecte sua conta Google para traduzir áudio e vídeo.</string>
+    <string name="msg_internal_needs_key">Para ouvir o som do celular, conecte sua conta Google nas Configurações.</string>
+    <string name="msg_mic_mode_hint">Ouvindo pelo microfone…</string>
+    <string name="msg_internal_mode_hint">Pronto! Dê o play no áudio ou vídeo.</string>
+    <string name="msg_app_blocks_audio">Tem som tocando, mas o app dele não libera o áudio. Use o microfone com o volume alto, ou compartilhe o áudio com o LOR Tradutor.</string>
+    <string name="btn_use_mic">Usar microfone</string>
+    <string name="msg_mic_failed">Não consegui abrir o microfone. Feche outros apps que estejam gravando e tente de novo.</string>
+    <string name="msg_capture_ended">O Android encerrou a captura. Abra o LOR Tradutor e toque em Iniciar bolha de novo.</string>
+    <string name="msg_no_speech">Não encontrei fala nesse arquivo.</string>
+    <string name="msg_file_cut">O arquivo é longo: traduzi os primeiros %1$d minutos.</string>
+    <string name="video_voice">Voz traduzida</string>
+    <string name="video_original">Texto original</string>
+    <string name="err_missing_key">Conecte sua conta Google nas Configurações.</string>
+    <string name="err_invalid_key">O serviço recusou a chave. Confira a chave nas Configurações. (%1$s)</string>
+    <string name="err_quota">O limite de uso foi atingido. Espere um minuto e tente de novo.</string>
+    <string name="err_network">Sem conexão com o serviço. Confira a internet.</string>
+    <string name="msg_not_understood">Ouvi um som, mas não entendi a fala. Se tinha alguém falando, toque o áudio de novo.</string>
+    <string name="msg_same_language">Já está no seu idioma</string>
+    <string name="msg_voice_failed">Não consegui gerar a voz agora. A tradução está no texto.</string>
 </resources>
