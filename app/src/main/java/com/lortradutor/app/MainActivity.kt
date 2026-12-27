@@ -1,6 +1,8 @@
 package com.lortradutor.app
 
 import android.Manifest
+import android.accounts.Account
+import android.accounts.AccountManager
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -25,11 +27,7 @@ import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
 import com.google.android.gms.auth.GoogleAuthUtil
-import com.google.android.gms.auth.api.signin.GoogleSignIn
-import com.google.android.gms.auth.api.signin.GoogleSignInAccount
-import com.google.android.gms.auth.api.signin.GoogleSignInOptions
-import com.google.android.gms.common.api.ApiException
-import com.google.android.gms.common.api.Scope
+import com.google.android.gms.auth.UserRecoverableAuthException
 import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
 import com.google.android.material.slider.Slider
@@ -74,19 +72,22 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private var pendingGoogleStatusView: TextView? = null
 
-    private val googleSignInLauncher = registerForActivityResult(
+    private val googleAccountPickerLauncher = registerForActivityResult(
         ActivityResultContracts.StartActivityForResult()
     ) { result ->
-        val task = GoogleSignIn.getSignedInAccountFromIntent(result.data)
-        try {
-            val account = task.getResult(ApiException::class.java)
-            handleGoogleSignInSuccess(account)
-        } catch (e: Exception) {
-            Toast.makeText(
-                this,
-                getString(R.string.msg_google_sign_in_fail, e.message ?: "error"),
-                Toast.LENGTH_LONG
-            ).show()
+        if (result.resultCode == Activity.RESULT_OK) {
+            val accountName = result.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME).orEmpty()
+            if (accountName.isNotEmpty()) {
+                fetchGoogleOAuthToken(accountName)
+            }
+        }
+    }
+
+    private val googleConsentLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK && prefs.googleAccountEmail.isNotEmpty()) {
+            fetchGoogleOAuthToken(prefs.googleAccountEmail)
         }
     }
 
@@ -231,51 +232,63 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private fun handleGoogleSignInSuccess(account: GoogleSignInAccount) {
-        val email = account.email.orEmpty()
+    private fun fetchGoogleOAuthToken(email: String) {
         prefs.googleAccountEmail = email
-        val androidAccount = account.account
-        if (androidAccount != null) {
-            lifecycleScope.launch {
+        pendingGoogleStatusView?.text = getString(R.string.settings_google_signed_in, email)
+
+        val account = Account(email, "com.google")
+        lifecycleScope.launch {
+            try {
                 val token = withContext(Dispatchers.IO) {
-                    runCatching {
-                        GoogleAuthUtil.getToken(
-                            this@MainActivity,
-                            androidAccount,
-                            "oauth2:https://www.googleapis.com/auth/generative-language.retriever"
-                        )
-                    }.getOrDefault("")
+                    GoogleAuthUtil.getToken(
+                        this@MainActivity,
+                        account,
+                        "oauth2:https://www.googleapis.com/auth/generative-language.retriever"
+                    )
                 }
                 if (token.isNotEmpty()) {
                     prefs.googleOAuthToken = token
                 }
-                pendingGoogleStatusView?.text = getString(R.string.settings_google_signed_in, email)
+                Toast.makeText(
+                    this@MainActivity,
+                    getString(R.string.msg_google_sign_in_ok, email),
+                    Toast.LENGTH_SHORT
+                ).show()
+            } catch (e: UserRecoverableAuthException) {
+                e.intent?.let { googleConsentLauncher.launch(it) }
+            } catch (_: Exception) {
+                // Conta vinculada; se o escopo OAuth exigir projeto Cloud, o usuário ainda pode usar API Key
                 Toast.makeText(
                     this@MainActivity,
                     getString(R.string.msg_google_sign_in_ok, email),
                     Toast.LENGTH_SHORT
                 ).show()
             }
-        } else {
-            pendingGoogleStatusView?.text = getString(R.string.settings_google_signed_in, email)
         }
     }
 
     private fun startGoogleSignIn() {
-        val gso = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN)
-            .requestEmail()
-            .requestScopes(Scope("https://www.googleapis.com/auth/generative-language.retriever"))
-            .build()
-        val client = GoogleSignIn.getClient(this, gso)
-        googleSignInLauncher.launch(client.signInIntent)
+        val intent = AccountManager.newChooseAccountIntent(
+            null,
+            null,
+            arrayOf("com.google"),
+            null,
+            null,
+            null,
+            null
+        )
+        googleAccountPickerLauncher.launch(intent)
     }
 
     private fun signOutGoogle(statusView: TextView) {
-        val gso = GoogleSignInOptions.Builder(GoogleSignInOptions.DEFAULT_SIGN_IN).build()
-        GoogleSignIn.getClient(this, gso).signOut().addOnCompleteListener {
-            prefs.googleAccountEmail = ""
-            prefs.googleOAuthToken = ""
-            statusView.text = getString(R.string.settings_google_not_signed_in)
+        val oldToken = prefs.googleOAuthToken
+        prefs.googleAccountEmail = ""
+        prefs.googleOAuthToken = ""
+        statusView.text = getString(R.string.settings_google_not_signed_in)
+        if (oldToken.isNotEmpty()) {
+            lifecycleScope.launch(Dispatchers.IO) {
+                runCatching { GoogleAuthUtil.clearToken(this@MainActivity, oldToken) }
+            }
         }
     }
 
