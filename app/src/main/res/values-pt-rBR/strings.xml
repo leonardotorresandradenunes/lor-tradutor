@@ -7,6 +7,8 @@
     <string name="section_bubble_desc">Captura o áudio interno de WhatsApp, Telegram, YouTube, Reels e outros apps, traduzindo em texto e voz no alto-falante, fone com fio ou Bluetooth.</string>
     <string name="btn_start_bubble">Iniciar Bolha Tradutora</string>
     <string name="btn_stop_service">Parar Serviço</string>
+    <string name="btn_change_mascot">Trocar</string>
+    <string name="title_choose_mascot">Escolher Bichinho Virtual</string>
 
     <string name="section_file_title">Traduzir Arquivo (Áudio / Vídeo)</string>
     <string name="section_file_desc">Selecione um áudio ou vídeo (ou compartilhe direto do WhatsApp/Telegram) para transcrever, traduzir e ouvir a voz traduzida.</string>

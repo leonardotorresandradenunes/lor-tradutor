@@ -16,8 +16,10 @@ import android.provider.Settings
 import android.speech.tts.TextToSpeech
 import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
 import android.widget.AdapterView
 import android.widget.ArrayAdapter
+import android.widget.ImageView
 import android.widget.RadioGroup
 import android.widget.Spinner
 import android.widget.TextView
@@ -130,6 +132,10 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         binding.btnSettings.setOnClickListener {
             showSettingsDialog()
+        }
+
+        binding.layoutMascotPicker.setOnClickListener {
+            showMascotPickerDialog()
         }
 
         handleIncomingShareIntent(intent)
@@ -350,6 +356,35 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         tts?.language = prefs.resolvedTtsLocale()
         tts?.setSpeechRate(prefs.speechRate)
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, System.nanoTime().toString())
+    }
+
+    private fun showMascotPickerDialog() {
+        val mascots = MascotType.entries
+        val adapter = object : ArrayAdapter<MascotType>(
+            this,
+            R.layout.item_mascot_choice,
+            mascots
+        ) {
+            override fun getView(position: Int, convertView: View?, parent: ViewGroup): View {
+                val view = convertView ?: LayoutInflater.from(context)
+                    .inflate(R.layout.item_mascot_choice, parent, false)
+                val item = mascots[position]
+                view.findViewById<ImageView>(R.id.ivItemMascot).setImageResource(item.drawableRes)
+                val nameTv = view.findViewById<TextView>(R.id.tvItemMascotName)
+                nameTv.text = if (item == prefs.mascot) "${item.label} ✓" else item.label
+                return view
+            }
+        }
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.title_choose_mascot)
+            .setAdapter(adapter) { _, which ->
+                val chosen = mascots[which]
+                prefs.mascot = chosen
+                binding.ivMascotPreview.setImageResource(chosen.drawableRes)
+            }
+            .setNegativeButton(R.string.btn_cancel, null)
+            .show()
     }
 
     private fun showSettingsDialog() {

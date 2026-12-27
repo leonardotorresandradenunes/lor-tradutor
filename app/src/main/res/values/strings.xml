@@ -7,6 +7,8 @@
     <string name="section_bubble_desc">Captures internal media audio from WhatsApp, Telegram, YouTube, Reels and more, translating to text and voice on your speaker or headphones.</string>
     <string name="btn_start_bubble">Start Floating Bubble</string>
     <string name="btn_stop_service">Stop Service</string>
+    <string name="btn_change_mascot">Change</string>
+    <string name="title_choose_mascot">Choose Virtual Pet</string>
 
     <string name="section_file_title">Translate Audio / Video File</string>
     <string name="section_file_desc">Select an audio or video file (or share directly from WhatsApp/Telegram) to transcribe, translate and play the translated voice.</string>
