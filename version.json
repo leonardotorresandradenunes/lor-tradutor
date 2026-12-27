@@ -1,6 +1,6 @@
 {
-  "versionCode": 6,
-  "versionName": "1.5.0",
-  "apkUrl": "https://drive.google.com/uc?export=download&id=1KBCeCznk9ghhrN6UF7jFvtalLQ74cgIc",
-  "notes": "Boca realista com dentes e língua, voz neural de alta qualidade vinculada por mascote e atalho para chave grátis do Gemini."
+  "versionCode": 7,
+  "versionName": "1.6.0",
+  "apkUrl": "https://drive.google.com/uc?export=download&id=11EyHtYokdvwct_2kCXOD0h-dvgP3wZn8",
+  "notes": "Corrigida detecção automática de chave API (Gemini/Groq/OpenAI) para áudio interno, VAD ajustado para Bluetooth e movimento real das pupilas olhando para toques na tela."
 }

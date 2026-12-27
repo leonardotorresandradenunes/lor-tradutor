@@ -216,8 +216,36 @@ class PrefsManager(context: Context) {
         return if (saved.isNotEmpty()) saved else fallbackConstant
     }
 
+    fun autoConfigureFromApiKey(rawKey: String) {
+        val k = rawKey.trim()
+        apiKey = k
+        if (k.isEmpty()) return
+        when {
+            k.startsWith("AIza") -> {
+                provider = SttProvider.GEMINI
+                endpoint = SttProvider.GEMINI.defaultEndpoint
+                model = SttProvider.GEMINI.defaultModel
+            }
+            k.startsWith("gsk_") -> {
+                provider = SttProvider.GROQ
+                endpoint = SttProvider.GROQ.defaultEndpoint
+                model = SttProvider.GROQ.defaultModel
+            }
+            k.startsWith("sk-") -> {
+                provider = SttProvider.OPENAI
+                endpoint = SttProvider.OPENAI.defaultEndpoint
+                model = SttProvider.OPENAI.defaultModel
+            }
+            provider == SttProvider.GOOGLE_DEVICE -> {
+                provider = SttProvider.GROQ
+                endpoint = SttProvider.GROQ.defaultEndpoint
+                model = SttProvider.GROQ.defaultModel
+            }
+        }
+    }
+
     fun hasValidCredential(fallbackConstant: String): Boolean {
-        if (provider == SttProvider.GOOGLE_DEVICE) return true
+        if (provider == SttProvider.GOOGLE_DEVICE && apiKey.isBlank()) return true
         if (provider == SttProvider.GEMINI && googleOAuthToken.isNotEmpty()) return true
         if (googleAccountEmail.isNotEmpty() && apiKey.isBlank()) return true
         val key = resolvedApiKey(fallbackConstant)
@@ -225,10 +253,10 @@ class PrefsManager(context: Context) {
     }
 
     fun shouldUseDeviceGoogleSpeech(fallbackConstant: String): Boolean {
-        if (provider == SttProvider.GOOGLE_DEVICE) return true
-        if (provider == SttProvider.GEMINI && googleOAuthToken.isNotEmpty()) return false
         val key = resolvedApiKey(fallbackConstant)
-        return key.isBlank() || key == "SUA_CHAVE_API_AQUI"
+        if (key.isNotBlank() && key != "SUA_CHAVE_API_AQUI") return false
+        if (provider == SttProvider.GEMINI && googleOAuthToken.isNotEmpty()) return false
+        return true
     }
 
     companion object {

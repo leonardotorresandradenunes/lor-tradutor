@@ -90,7 +90,7 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
 
         private const val SAMPLE_RATE = 16000
         private const val CHUNK_DURATION_MS = 3500
-        private const val VAD_THRESHOLD = 150.0
+        private const val VAD_THRESHOLD = 40.0
     }
 
     private lateinit var prefs: PrefsManager
@@ -255,7 +255,7 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
             sizePx,
             sizePx,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
@@ -279,6 +279,24 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
 
         bubbleView.setOnTouchListener { _, event ->
             when (event.action) {
+                MotionEvent.ACTION_OUTSIDE -> {
+                    val dm = resources.displayMetrics
+                    val bx = bubbleParams.x + bubbleView.width / 2f
+                    val by = bubbleParams.y + bubbleView.height / 2f
+                    val rx = event.rawX
+                    val ry = event.rawY
+                    if (rx > 0f || ry > 0f) {
+                        val nx = ((rx - bx) / (dm.widthPixels * 0.45f)).coerceIn(-1f, 1f)
+                        val ny = ((ry - by) / (dm.heightPixels * 0.45f)).coerceIn(-1f, 1f)
+                        livingMascot.lookAt(nx, ny)
+                    } else {
+                        livingMascot.lookAt(
+                            (Math.random().toFloat() * 1.6f - 0.8f),
+                            (Math.random().toFloat() * 1.2f - 0.6f)
+                        )
+                    }
+                    false
+                }
                 MotionEvent.ACTION_DOWN -> {
                     initialX = bubbleParams.x
                     initialY = bubbleParams.y
@@ -674,15 +692,14 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
         val btnSave = Button(this).apply {
             text = getString(R.string.btn_save)
             setOnClickListener {
-                prefs.apiKey = etKey.text?.toString().orEmpty()
-                if (prefs.provider == SttProvider.GOOGLE_DEVICE && prefs.apiKey.isNotBlank()) {
-                    prefs.provider = SttProvider.GROQ
-                    prefs.endpoint = SttProvider.GROQ.defaultEndpoint
-                    prefs.model = SttProvider.GROQ.defaultModel
-                }
+                prefs.autoConfigureFromApiKey(etKey.text?.toString().orEmpty())
                 livingMascot.setLookingDown(false)
                 hideOverlayPanel()
-                Toast.makeText(this@FloatingTranslatorService, "Salvo!", Toast.LENGTH_SHORT).show()
+                Toast.makeText(
+                    this@FloatingTranslatorService,
+                    "Salvo! (${prefs.provider.label})",
+                    Toast.LENGTH_SHORT
+                ).show()
             }
         }
         val btnClose = Button(this).apply {
@@ -1068,6 +1085,12 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
             }
         } catch (e: Exception) {
             Log.e(TAG, "Error processing audio chunk", e)
+            withContext(Dispatchers.Main) {
+                showOrUpdateSubtitle(
+                    "${prefs.provider.label}",
+                    getString(R.string.msg_error_prefix, e.message ?: "API")
+                )
+            }
         }
     }
 

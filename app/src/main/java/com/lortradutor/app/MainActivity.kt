@@ -519,9 +519,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                     )
                 }
                 prefs.provider = providers[spinnerProvider.selectedItemPosition]
-                prefs.apiKey = etApiKey.text?.toString().orEmpty()
                 prefs.endpoint = etEndpoint.text?.toString().orEmpty()
                 prefs.model = etModel.text?.toString().orEmpty()
+                prefs.autoConfigureFromApiKey(etApiKey.text?.toString().orEmpty())
                 prefs.targetLang = etTargetLang.text?.toString().orEmpty()
                 prefs.outputMode = when (rgOutputMode.checkedRadioButtonId) {
                     R.id.rbAudioOnly -> OutputMode.AUDIO_ONLY

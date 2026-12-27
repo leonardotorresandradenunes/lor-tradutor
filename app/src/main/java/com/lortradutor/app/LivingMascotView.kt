@@ -77,8 +77,27 @@ class LivingMascotView(context: Context) : View(context) {
     private var blinkProgress = 0f
     private var speakProgress = 0f
     private var smileBoost = 0f
+    private var gazeX = 0f
+    private var gazeY = 0f
     private var isSpeaking = false
     private var isLookingDown = false
+
+    private val scleraPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.parseColor("#FFFDFB")
+    }
+    private val irisPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.parseColor("#4B2E1E")
+    }
+    private val pupilPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.parseColor("#1A0F0A")
+    }
+    private val highlightPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.WHITE
+    }
 
     private var speakAnimator: ValueAnimator? = null
     private val handler = Handler(Looper.getMainLooper())
@@ -93,22 +112,39 @@ class LivingMascotView(context: Context) : View(context) {
     private val gazeRunnable = object : Runnable {
         override fun run() {
             if (!isLookingDown) {
-                val targetRotY = if (Random.nextBoolean()) Random.nextFloat() * 12f - 6f else 0f
-                val targetRotX = Random.nextFloat() * 6f - 3f
-                animate()
-                    .rotationY(targetRotY)
-                    .rotationX(targetRotX)
-                    .setDuration(700L)
-                    .setInterpolator(AccelerateDecelerateInterpolator())
-                    .start()
+                val targetX = Random.nextFloat() * 1.8f - 0.9f
+                val targetY = Random.nextFloat() * 1.2f - 0.6f
+                lookAt(targetX, targetY)
 
-                // Occasional warm smile
                 if (Random.nextFloat() < 0.35f) {
                     triggerSmile()
                 }
             }
-            handler.postDelayed(this, Random.nextLong(2200L, 4200L))
+            handler.postDelayed(this, Random.nextLong(1600L, 3200L))
         }
+    }
+
+    fun lookAt(normX: Float, normY: Float) {
+        val targetX = normX.coerceIn(-1f, 1f)
+        val targetY = normY.coerceIn(-1f, 1f)
+        ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 260L
+            val startX = gazeX
+            val startY = gazeY
+            interpolator = AccelerateDecelerateInterpolator()
+            addUpdateListener {
+                val f = it.animatedValue as Float
+                gazeX = startX + (targetX - startX) * f
+                gazeY = startY + (targetY - startY) * f
+                invalidate()
+            }
+            start()
+        }
+        animate()
+            .rotationY(targetX * 10f)
+            .rotationX(-targetY * 8f)
+            .setDuration(260L)
+            .start()
     }
 
     init {
@@ -148,16 +184,14 @@ class LivingMascotView(context: Context) : View(context) {
     fun setLookingDown(lookingDown: Boolean) {
         isLookingDown = lookingDown
         if (lookingDown) {
+            lookAt(0f, 0.95f)
             animate()
-                .rotationX(-16f)
-                .rotationY(0f)
                 .translationY(3f * resources.displayMetrics.density)
                 .setDuration(250L)
                 .start()
         } else {
+            lookAt(0f, 0f)
             animate()
-                .rotationX(0f)
-                .rotationY(0f)
                 .translationY(0f)
                 .setDuration(300L)
                 .start()
@@ -218,6 +252,7 @@ class LivingMascotView(context: Context) : View(context) {
 
         val cal = calibrationFor(mascotType)
         if (cal.supportsFaceOverlay) {
+            drawMovingEyes(canvas, w, h, cal)
             drawBlink(canvas, w, h, cal)
             drawSmileBlush(canvas, w, h, cal)
             if (isSpeaking && speakProgress > 0.02f) {
@@ -226,6 +261,26 @@ class LivingMascotView(context: Context) : View(context) {
         }
 
         canvas.restore()
+    }
+
+    private fun drawMovingEyes(canvas: Canvas, w: Float, h: Float, cal: FaceCalibration) {
+        if (kotlin.math.abs(gazeX) < 0.08f && kotlin.math.abs(gazeY) < 0.08f) return
+        val r = cal.eyeRadius * w
+        val maxShift = r * 0.34f
+        val dx = gazeX * maxShift
+        val dy = gazeY * maxShift * 0.7f
+
+        for (ex in listOf(cal.leftEyeX * w, cal.rightEyeX * w)) {
+            val ey = cal.eyeY * h
+            // Clean sclera inside eye socket
+            canvas.drawCircle(ex, ey, r * 0.76f, scleraPaint)
+            // Moving iris + pupil + sparkle
+            val ix = ex + dx
+            val iy = ey + dy
+            canvas.drawCircle(ix, iy, r * 0.48f, irisPaint)
+            canvas.drawCircle(ix, iy, r * 0.27f, pupilPaint)
+            canvas.drawCircle(ix - r * 0.14f, iy - r * 0.14f, r * 0.11f, highlightPaint)
+        }
     }
 
     private fun drawBlink(canvas: Canvas, w: Float, h: Float, cal: FaceCalibration) {
