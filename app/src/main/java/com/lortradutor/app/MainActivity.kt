@@ -1,0 +1,359 @@
+package com.lortradutor.app
+
+import android.Manifest
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.projection.MediaProjectionManager
+import android.net.Uri
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.speech.tts.TextToSpeech
+import android.view.LayoutInflater
+import android.view.View
+import android.widget.AdapterView
+import android.widget.ArrayAdapter
+import android.widget.RadioGroup
+import android.widget.Spinner
+import android.widget.TextView
+import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.appcompat.app.AppCompatActivity
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.lifecycleScope
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import com.google.android.material.slider.Slider
+import com.google.android.material.textfield.TextInputEditText
+import com.lortradutor.app.databinding.ActivityMainBinding
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
+
+    private lateinit var binding: ActivityMainBinding
+    private lateinit var prefs: PrefsManager
+    private var tts: TextToSpeech? = null
+    private var ttsReady = false
+
+    private val permissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val audioGranted = results[Manifest.permission.RECORD_AUDIO] == true ||
+            ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) ==
+            PackageManager.PERMISSION_GRANTED
+        if (audioGranted) {
+            checkOverlayAndStartProjection()
+        } else {
+            Toast.makeText(this, R.string.msg_audio_perm_needed, Toast.LENGTH_LONG).show()
+        }
+    }
+
+    private val projectionLauncher = registerForActivityResult(
+        ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        if (result.resultCode == Activity.RESULT_OK && result.data != null) {
+            val serviceIntent = Intent(this, FloatingTranslatorService::class.java).apply {
+                putExtra(FloatingTranslatorService.EXTRA_RESULT_CODE, result.resultCode)
+                putExtra(FloatingTranslatorService.EXTRA_RESULT_DATA, result.data)
+            }
+            ContextCompat.startForegroundService(this, serviceIntent)
+            finish()
+        }
+    }
+
+    private val pickMediaLauncher = registerForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            translateMediaFile(uri)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        binding = ActivityMainBinding.inflate(layoutInflater)
+        setContentView(binding.root)
+
+        prefs = PrefsManager(this)
+        tts = TextToSpeech(this, this)
+
+        binding.btnStartBubble.setOnClickListener {
+            requestPermissionsAndStart()
+        }
+
+        binding.btnStopService.setOnClickListener {
+            stopService(Intent(this, FloatingTranslatorService::class.java))
+            Toast.makeText(this, R.string.msg_service_stopped, Toast.LENGTH_SHORT).show()
+        }
+
+        binding.btnPickFile.setOnClickListener {
+            pickMediaLauncher.launch(arrayOf("audio/*", "video/*"))
+        }
+
+        binding.btnTranslateText.setOnClickListener {
+            val input = binding.etTextInput.text?.toString().orEmpty().trim()
+            if (input.isNotEmpty()) {
+                translatePlainText(input)
+            }
+        }
+
+        binding.btnSettings.setOnClickListener {
+            showSettingsDialog()
+        }
+
+        handleIncomingShareIntent(intent)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        handleIncomingShareIntent(intent)
+    }
+
+    override fun onInit(status: Int) {
+        if (status == TextToSpeech.SUCCESS) {
+            tts?.language = prefs.resolvedTtsLocale()
+            tts?.setSpeechRate(prefs.speechRate)
+            tts?.setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_MEDIA)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                    .build()
+            )
+            ttsReady = true
+        }
+    }
+
+    private fun handleIncomingShareIntent(intent: Intent?) {
+        if (intent?.action != Intent.ACTION_SEND) return
+        val type = intent.type ?: return
+
+        if (type.startsWith("text/")) {
+            val sharedText = intent.getStringExtra(Intent.EXTRA_TEXT)?.trim().orEmpty()
+            if (sharedText.isNotEmpty()) {
+                binding.etTextInput.setText(sharedText)
+                translatePlainText(sharedText)
+            }
+        } else if (type.startsWith("audio/") || type.startsWith("video/")) {
+            val streamUri = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                intent.getParcelableExtra(Intent.EXTRA_STREAM, Uri::class.java)
+            } else {
+                @Suppress("DEPRECATION")
+                intent.getParcelableExtra(Intent.EXTRA_STREAM)
+            }
+            if (streamUri != null) {
+                translateMediaFile(streamUri)
+            }
+        }
+    }
+
+    private fun requestPermissionsAndStart() {
+        val needed = mutableListOf<String>()
+        if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            needed.add(Manifest.permission.RECORD_AUDIO)
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS)
+            != PackageManager.PERMISSION_GRANTED
+        ) {
+            needed.add(Manifest.permission.POST_NOTIFICATIONS)
+        }
+
+        if (needed.isNotEmpty()) {
+            permissionLauncher.launch(needed.toTypedArray())
+        } else {
+            checkOverlayAndStartProjection()
+        }
+    }
+
+    private fun checkOverlayAndStartProjection() {
+        if (!Settings.canDrawOverlays(this)) {
+            Toast.makeText(this, R.string.msg_overlay_needed, Toast.LENGTH_LONG).show()
+            val intent = Intent(
+                Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                Uri.parse("package:$packageName")
+            )
+            startActivity(intent)
+            return
+        }
+
+        val projectionManager =
+            getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
+        projectionLauncher.launch(projectionManager.createScreenCaptureIntent())
+    }
+
+    private fun translatePlainText(text: String) {
+        lifecycleScope.launch {
+            try {
+                val translated = withContext(Dispatchers.IO) {
+                    TranslationEngine.translateText(text, prefs.resolvedTargetLang())
+                }
+                showResult(text, translated)
+                speakIfEnabled(translated)
+            } catch (e: Exception) {
+                Toast.makeText(
+                    this@MainActivity,
+                    getString(R.string.msg_error_prefix, e.message ?: "unknown"),
+                    Toast.LENGTH_LONG
+                ).show()
+            }
+        }
+    }
+
+    private fun translateMediaFile(uri: Uri) {
+        val apiKey = prefs.resolvedApiKey(FloatingTranslatorService.STT_API_KEY)
+        if (apiKey.isBlank() || apiKey == "SUA_CHAVE_API_AQUI") {
+            Toast.makeText(this, R.string.msg_missing_api_key, Toast.LENGTH_LONG).show()
+            showSettingsDialog()
+            return
+        }
+
+        binding.progressFile.visibility = View.VISIBLE
+        binding.btnPickFile.isEnabled = false
+
+        lifecycleScope.launch {
+            try {
+                val (original, translated) = withContext(Dispatchers.IO) {
+                    val pcm = MediaFileAudioExtractor.extractPcm16kMono(this@MainActivity, uri)
+                    val wav = TranslationEngine.pcmToWav(pcm)
+                    val transcribed = TranslationEngine.transcribeWav(
+                        wav,
+                        apiKey,
+                        prefs.endpoint,
+                        prefs.model
+                    )
+                    val trans = if (transcribed.isNotBlank()) {
+                        TranslationEngine.translateText(transcribed, prefs.resolvedTargetLang())
+                    } else {
+                        ""
+                    }
+                    transcribed to trans
+                }
+
+                showResult(original, translated)
+                speakIfEnabled(translated)
+            } catch (e: IllegalArgumentException) {
+                val msg = if (e.message == "NO_AUDIO_TRACK") {
+                    getString(R.string.msg_no_audio_track)
+                } else {
+                    getString(R.string.msg_error_prefix, e.message ?: "unknown")
+                }
+                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+            } catch (e: Exception) {
+                Toast.makeText(
+                    this@MainActivity,
+                    getString(R.string.msg_error_prefix, e.message ?: "unknown"),
+                    Toast.LENGTH_LONG
+                ).show()
+            } finally {
+                binding.progressFile.visibility = View.GONE
+                binding.btnPickFile.isEnabled = true
+            }
+        }
+    }
+
+    private fun showResult(original: String, translated: String) {
+        binding.cardResult.visibility = View.VISIBLE
+        binding.tvOriginal.text = original
+        binding.tvTranslated.text = translated
+    }
+
+    private fun speakIfEnabled(text: String) {
+        if (text.isBlank()) return
+        if (prefs.outputMode == OutputMode.TEXT_ONLY) return
+        if (!ttsReady) return
+
+        tts?.language = prefs.resolvedTtsLocale()
+        tts?.setSpeechRate(prefs.speechRate)
+        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, System.nanoTime().toString())
+    }
+
+    private fun showSettingsDialog() {
+        val dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_settings, null)
+        val spinnerProvider = dialogView.findViewById<Spinner>(R.id.spinnerProvider)
+        val etApiKey = dialogView.findViewById<TextInputEditText>(R.id.etApiKey)
+        val etEndpoint = dialogView.findViewById<TextInputEditText>(R.id.etEndpoint)
+        val etModel = dialogView.findViewById<TextInputEditText>(R.id.etModel)
+        val etTargetLang = dialogView.findViewById<TextInputEditText>(R.id.etTargetLang)
+        val rgOutputMode = dialogView.findViewById<RadioGroup>(R.id.rgOutputMode)
+        val tvSpeechRateLabel = dialogView.findViewById<TextView>(R.id.tvSpeechRateLabel)
+        val sliderSpeechRate = dialogView.findViewById<Slider>(R.id.sliderSpeechRate)
+
+        val providers = SttProvider.entries
+        spinnerProvider.adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_dropdown_item,
+            providers.map { it.label }
+        )
+        spinnerProvider.setSelection(providers.indexOf(prefs.provider).coerceAtLeast(0))
+
+        etApiKey.setText(prefs.apiKey)
+        etEndpoint.setText(prefs.endpoint)
+        etModel.setText(prefs.model)
+        etTargetLang.setText(prefs.targetLang)
+
+        var firstSelection = true
+        spinnerProvider.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: AdapterView<*>?, v: View?, pos: Int, id: Long) {
+                if (firstSelection) {
+                    firstSelection = false
+                    return
+                }
+                val selected = providers[pos]
+                if (selected != SttProvider.CUSTOM) {
+                    etEndpoint.setText(selected.defaultEndpoint)
+                    etModel.setText(selected.defaultModel)
+                }
+            }
+
+            override fun onNothingSelected(parent: AdapterView<*>?) {}
+        }
+
+        when (prefs.outputMode) {
+            OutputMode.BOTH -> rgOutputMode.check(R.id.rbBoth)
+            OutputMode.AUDIO_ONLY -> rgOutputMode.check(R.id.rbAudioOnly)
+            OutputMode.TEXT_ONLY -> rgOutputMode.check(R.id.rbTextOnly)
+        }
+
+        sliderSpeechRate.value = prefs.speechRate.coerceIn(0.75f, 1.75f)
+        tvSpeechRateLabel.text = getString(R.string.settings_speech_rate, sliderSpeechRate.value)
+        sliderSpeechRate.addOnChangeListener { _, value, _ ->
+            tvSpeechRateLabel.text = getString(R.string.settings_speech_rate, value)
+        }
+
+        MaterialAlertDialogBuilder(this)
+            .setTitle(R.string.settings_title)
+            .setView(dialogView)
+            .setPositiveButton(R.string.btn_save) { _, _ ->
+                prefs.provider = providers[spinnerProvider.selectedItemPosition]
+                prefs.apiKey = etApiKey.text?.toString().orEmpty()
+                prefs.endpoint = etEndpoint.text?.toString().orEmpty()
+                prefs.model = etModel.text?.toString().orEmpty()
+                prefs.targetLang = etTargetLang.text?.toString().orEmpty()
+                prefs.outputMode = when (rgOutputMode.checkedRadioButtonId) {
+                    R.id.rbAudioOnly -> OutputMode.AUDIO_ONLY
+                    R.id.rbTextOnly -> OutputMode.TEXT_ONLY
+                    else -> OutputMode.BOTH
+                }
+                prefs.speechRate = sliderSpeechRate.value
+                tts?.language = prefs.resolvedTtsLocale()
+                tts?.setSpeechRate(prefs.speechRate)
+            }
+            .setNegativeButton(R.string.btn_cancel, null)
+            .show()
+    }
+
+    override fun onDestroy() {
+        runCatching {
+            tts?.stop()
+            tts?.shutdown()
+        }
+        tts = null
+        super.onDestroy()
+    }
+}

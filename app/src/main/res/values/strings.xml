@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LOR Tradutor</string>
+    <string name="subtitle">Real-time audio, video &amp; text translator</string>
+
+    <string name="section_bubble_title">Floating Translator Bubble</string>
+    <string name="section_bubble_desc">Captures internal media audio from WhatsApp, Telegram, YouTube, Reels and more, translating to text and voice on your speaker or headphones.</string>
+    <string name="btn_start_bubble">Start Floating Bubble</string>
+    <string name="btn_stop_service">Stop Service</string>
+
+    <string name="section_file_title">Translate Audio / Video File</string>
+    <string name="section_file_desc">Select an audio or video file (or share directly from WhatsApp/Telegram) to transcribe, translate and play the translated voice.</string>
+    <string name="btn_pick_file">Pick Audio or Video</string>
+    <string name="processing_file">Processing file…</string>
+
+    <string name="section_text_title">Translate Text (Text + Voice)</string>
+    <string name="hint_text_input">Type or paste text to translate and speak…</string>
+    <string name="btn_translate_text">Translate &amp; Speak</string>
+
+    <string name="btn_settings">Settings</string>
+    <string name="label_original">Original</string>
+    <string name="label_translated">Translated</string>
+
+    <string name="settings_title">Translator Settings</string>
+    <string name="settings_provider">Speech-to-Text Provider</string>
+    <string name="settings_api_key">API Key (Groq / OpenAI)</string>
+    <string name="settings_api_key_hint">Paste your Groq or OpenAI API key</string>
+    <string name="settings_endpoint">Custom STT Endpoint URL</string>
+    <string name="settings_model">STT Model</string>
+    <string name="settings_target_lang">Target Language (blank = device default)</string>
+    <string name="settings_output_mode">Output Mode</string>
+    <string name="output_both">Text + Voice (Simultaneous)</string>
+    <string name="output_audio">Voice Only (TTS)</string>
+    <string name="output_text">Text Only (Subtitle)</string>
+    <string name="settings_speech_rate">Voice Speed: %1$.2fx</string>
+    <string name="btn_save">Save</string>
+    <string name="btn_cancel">Cancel</string>
+
+    <string name="notif_channel_name">LOR Tradutor Service</string>
+    <string name="notif_title">LOR Tradutor active</string>
+    <string name="notif_text">Tap the floating bubble to start or pause translation.</string>
+
+    <string name="msg_overlay_needed">Allow "Display over other apps" permission and try again.</string>
+    <string name="msg_audio_perm_needed">Microphone permission is required for internal audio capture.</string>
+    <string name="msg_missing_api_key">Configure your Groq/OpenAI API key in Settings first.</string>
+    <string name="msg_service_stopped">Translator service stopped.</string>
+    <string name="msg_no_audio_track">No audio track found in the selected file.</string>
+    <string name="msg_error_prefix">Error: %1$s</string>
+</resources>

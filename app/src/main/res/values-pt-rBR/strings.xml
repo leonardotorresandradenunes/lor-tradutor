@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">LOR Tradutor</string>
+    <string name="subtitle">Tradutor em tempo real de áudio, vídeo e texto</string>
+
+    <string name="section_bubble_title">Bolha Tradutora Flutuante</string>
+    <string name="section_bubble_desc">Captura o áudio interno de WhatsApp, Telegram, YouTube, Reels e outros apps, traduzindo em texto e voz no alto-falante, fone com fio ou Bluetooth.</string>
+    <string name="btn_start_bubble">Iniciar Bolha Tradutora</string>
+    <string name="btn_stop_service">Parar Serviço</string>
+
+    <string name="section_file_title">Traduzir Arquivo (Áudio / Vídeo)</string>
+    <string name="section_file_desc">Selecione um áudio ou vídeo (ou compartilhe direto do WhatsApp/Telegram) para transcrever, traduzir e ouvir a voz traduzida.</string>
+    <string name="btn_pick_file">Escolher Áudio ou Vídeo</string>
+    <string name="processing_file">Processando arquivo…</string>
+
+    <string name="section_text_title">Traduzir Texto (Texto + Voz)</string>
+    <string name="hint_text_input">Digite ou cole o texto para traduzir e falar…</string>
+    <string name="btn_translate_text">Traduzir e Falar</string>
+
+    <string name="btn_settings">Configurações</string>
+    <string name="label_original">Original</string>
+    <string name="label_translated">Traduzido</string>
+
+    <string name="settings_title">Configurações do Tradutor</string>
+    <string name="settings_provider">Provedor de Transcrição (STT)</string>
+    <string name="settings_api_key">Chave da API (Groq / OpenAI)</string>
+    <string name="settings_api_key_hint">Cole sua chave da Groq ou OpenAI</string>
+    <string name="settings_endpoint">URL do Endpoint STT</string>
+    <string name="settings_model">Modelo STT</string>
+    <string name="settings_target_lang">Idioma de Destino (vazio = padrão do aparelho)</string>
+    <string name="settings_output_mode">Modo de Saída</string>
+    <string name="output_both">Texto + Voz (Ao mesmo tempo)</string>
+    <string name="output_audio">Somente Voz (TTS)</string>
+    <string name="output_text">Somente Texto (Legenda)</string>
+    <string name="settings_speech_rate">Velocidade da Voz: %1$.2fx</string>
+    <string name="btn_save">Salvar</string>
+    <string name="btn_cancel">Cancelar</string>
+
+    <string name="notif_channel_name">Serviço LOR Tradutor</string>
+    <string name="notif_title">LOR Tradutor ativo</string>
+    <string name="notif_text">Toque na bolha flutuante para iniciar ou pausar a tradução.</string>
+
+    <string name="msg_overlay_needed">Ative a permissão "Sobrepor a outros apps" e tente novamente.</string>
+    <string name="msg_audio_perm_needed">A permissão de áudio é necessária para capturar o som interno.</string>
+    <string name="msg_missing_api_key">Configure sua chave de API (Groq/OpenAI) em Configurações primeiro.</string>
+    <string name="msg_service_stopped">Serviço tradutor encerrado.</string>
+    <string name="msg_no_audio_track">Nenhuma faixa de áudio encontrada no arquivo.</string>
+    <string name="msg_error_prefix">Erro: %1$s</string>
+</resources>
