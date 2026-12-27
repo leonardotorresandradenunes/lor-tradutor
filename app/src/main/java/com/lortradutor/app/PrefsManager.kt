@@ -177,6 +177,10 @@ class PrefsManager(context: Context) {
         get() = MascotType.fromId(prefs.getString(KEY_MASCOT, MascotType.JENIFFER_PETER_PAN.id))
         set(value) = prefs.edit().putString(KEY_MASCOT, value.id).apply()
 
+    var liveMicMode: Boolean
+        get() = prefs.getBoolean(KEY_LIVE_MIC_MODE, false)
+        set(value) = prefs.edit().putBoolean(KEY_LIVE_MIC_MODE, value).apply()
+
     fun resolvedTargetLang(): String {
         val custom = targetLang
         if (custom.isNotEmpty()) return custom
@@ -226,5 +230,6 @@ class PrefsManager(context: Context) {
         private const val KEY_OUTPUT_MODE = "output_mode"
         private const val KEY_SPEECH_RATE = "speech_rate"
         private const val KEY_MASCOT = "mascot_type"
+        private const val KEY_LIVE_MIC_MODE = "live_mic_mode"
     }
 }

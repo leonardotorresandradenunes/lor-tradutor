@@ -1,6 +1,6 @@
 {
-  "versionCode": 4,
-  "versionName": "1.3.0",
-  "apkUrl": "https://drive.google.com/uc?export=download&id=13lg-5N65csv4nhNoDNXk9Y9Vwf9eDqP2",
-  "notes": "Auto-atualização corrigida: verifica permissão de instalação, fecha a bolha/app ao atualizar e reabre automaticamente ao concluir."
+  "versionCode": 5,
+  "versionName": "1.4.0",
+  "apkUrl": "https://drive.google.com/uc?export=download&id=15J9-wwE04scFv6G6NfYnyx0nEtTesxaJ",
+  "notes": "Avatar vivo (pisca os olhos, olha para os lados e para baixo ao digitar, sorri e move lábios ao falar), Print+OCR offline da tela e todas as ações em sobreposição."
 }

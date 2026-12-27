@@ -9,17 +9,22 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.graphics.Bitmap
 import android.graphics.Color
-import android.graphics.Outline
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
+import android.hardware.display.DisplayManager
+import android.hardware.display.VirtualDisplay
 import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
+import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
@@ -32,25 +37,31 @@ import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
+import android.text.Editable
+import android.text.TextWatcher
 import android.util.Log
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
-import android.view.ViewOutlineProvider
 import android.view.WindowManager
 import android.view.animation.AccelerateDecelerateInterpolator
+import android.widget.Button
+import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -84,9 +95,7 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
     private lateinit var prefs: PrefsManager
     private lateinit var windowManager: WindowManager
     private lateinit var bubbleView: FrameLayout
-    private lateinit var avatarImage: ImageView
-    private lateinit var voiceWaveContainer: LinearLayout
-    private lateinit var waveBars: List<View>
+    private lateinit var livingMascot: LivingMascotView
     private lateinit var statusBadge: TextView
     private lateinit var bubbleParams: WindowManager.LayoutParams
 
@@ -95,7 +104,7 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
     private var subtitleView: View? = null
     private var tvSubOriginal: TextView? = null
     private var tvSubTranslated: TextView? = null
-    private var menuView: View? = null
+    private var overlayPanelView: View? = null
 
     private var mediaProjection: MediaProjection? = null
     private var audioRecord: AudioRecord? = null
@@ -119,8 +128,8 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent?.action == ACTION_REFRESH_MASCOT) {
-            if (::avatarImage.isInitialized) {
-                avatarImage.setImageResource(prefs.mascot.drawableRes)
+            if (::livingMascot.isInitialized) {
+                livingMascot.setMascot(prefs.mascot)
             }
             return START_NOT_STICKY
         }
@@ -198,7 +207,7 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
     @SuppressLint("ClickableViewAccessibility")
     private fun setupFloatingBubble() {
         val density = resources.displayMetrics.density
-        val sizePx = (74 * density).toInt()
+        val sizePx = (78 * density).toInt()
         val padPx = (4 * density).toInt()
 
         bubbleView = FrameLayout(this).apply {
@@ -207,61 +216,17 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
             elevation = 12f
         }
 
-        avatarImage = ImageView(this).apply {
-            setImageResource(prefs.mascot.drawableRes)
-            scaleType = ImageView.ScaleType.CENTER_CROP
-            outlineProvider = object : ViewOutlineProvider() {
-                override fun getOutline(view: View, outline: Outline) {
-                    outline.setOval(0, 0, view.width, view.height)
-                }
-            }
-            clipToOutline = true
+        livingMascot = LivingMascotView(this).apply {
+            setMascot(prefs.mascot)
         }
 
         bubbleView.addView(
-            avatarImage,
+            livingMascot,
             FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT,
                 FrameLayout.LayoutParams.MATCH_PARENT
             )
         )
-
-        // Ondas de voz animadas discretas quando o bichinho está falando
-        voiceWaveContainer = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER
-            visibility = View.GONE
-            setPadding((6 * density).toInt(), (3 * density).toInt(), (6 * density).toInt(), (3 * density).toInt())
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = 12 * density
-                setColor(Color.parseColor("#CC111827"))
-            }
-        }
-        waveBars = List(4) { idx ->
-            View(this).apply {
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.RECTANGLE
-                    cornerRadius = 4 * density
-                    setColor(Color.parseColor("#38BDF8"))
-                }
-                val barLp = LinearLayout.LayoutParams(
-                    (3 * density).toInt(),
-                    (if (idx % 2 == 0) 10 else 14) * density.toInt()
-                ).apply {
-                    marginStart = if (idx == 0) 0 else (3 * density).toInt()
-                }
-                voiceWaveContainer.addView(this, barLp)
-            }
-        }
-        val waveLp = FrameLayout.LayoutParams(
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            FrameLayout.LayoutParams.WRAP_CONTENT,
-            Gravity.TOP or Gravity.CENTER_HORIZONTAL
-        ).apply {
-            topMargin = (2 * density).toInt()
-        }
-        bubbleView.addView(voiceWaveContainer, waveLp)
 
         statusBadge = TextView(this).apply {
             text = "OFF"
@@ -348,19 +313,14 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun showBubbleMenu() {
-        hideBubbleMenu()
+        hideOverlayPanel()
         val density = resources.displayMetrics.density
         val pad = (12 * density).toInt()
 
         val container = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(pad, pad, pad, pad)
-            background = GradientDrawable().apply {
-                shape = GradientDrawable.RECTANGLE
-                cornerRadius = 18 * density
-                setColor(Color.parseColor("#EE1A1D24"))
-                setStroke((1 * density).toInt(), Color.parseColor("#44FFFFFF"))
-            }
+            background = createOverlayCardDrawable()
             elevation = 16f
         }
 
@@ -369,29 +329,54 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
                 text = label
                 textSize = 14f
                 setTextColor(if (isDanger) Color.parseColor("#FF6B6B") else Color.WHITE)
-                setPadding((10 * density).toInt(), (10 * density).toInt(), (10 * density).toInt(), (10 * density).toInt())
+                setPadding((10 * density).toInt(), (9 * density).toInt(), (10 * density).toInt(), (9 * density).toInt())
                 setOnClickListener {
-                    hideBubbleMenu()
+                    hideOverlayPanel()
                     onClick()
                 }
             }
             container.addView(tv)
         }
 
+        addMenuItem("📸 " + getString(R.string.menu_capture_screen)) {
+            captureAndTranslateScreen()
+        }
+        addMenuItem("📋 " + getString(R.string.menu_paste_text)) {
+            showOverlayTextInput()
+        }
+        val audioModeLabel = if (prefs.liveMicMode) {
+            "🎙️ " + getString(R.string.menu_toggle_audio_mic)
+        } else {
+            "🔊 " + getString(R.string.menu_toggle_audio_internal)
+        }
+        addMenuItem(audioModeLabel) {
+            prefs.liveMicMode = !prefs.liveMicMode
+            if (isTranslating) {
+                stopTranslationLoop()
+                startTranslationLoop()
+            } else {
+                val modeMsg = if (prefs.liveMicMode) {
+                    getString(R.string.msg_mic_mode_hint)
+                } else {
+                    getString(R.string.msg_internal_mode_hint)
+                }
+                showOrUpdateSubtitle(prefs.mascot.label, modeMsg)
+            }
+        }
         addMenuItem("🗣️ " + getString(R.string.menu_mascot_talk)) {
             interactWithMascot()
         }
         addMenuItem("🐾 " + getString(R.string.menu_change_mascot)) {
-            openMainActivityWithAction(MainActivity.ACTION_OPEN_MASCOT_PICKER)
+            showOverlayAvatarPicker()
         }
         addMenuItem("⚙️ " + getString(R.string.menu_open_settings)) {
-            openMainActivityWithAction(MainActivity.ACTION_OPEN_SETTINGS)
+            showOverlayQuickSettings()
         }
         addMenuItem("❌ " + getString(R.string.menu_close_bubble), isDanger = true) {
             stopSelf()
         }
 
-        val menuParams = WindowManager.LayoutParams(
+        val params = WindowManager.LayoutParams(
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.WRAP_CONTENT,
             WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
@@ -399,46 +384,395 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
             PixelFormat.TRANSLUCENT
         ).apply {
             gravity = Gravity.TOP or Gravity.START
-            x = (bubbleParams.x + (80 * density).toInt()).coerceAtLeast(20)
+            x = (bubbleParams.x + (82 * density).toInt()).coerceAtLeast(20)
             y = bubbleParams.y.coerceAtLeast(60)
         }
 
         container.setOnTouchListener { _, event ->
             if (event.action == MotionEvent.ACTION_OUTSIDE) {
-                hideBubbleMenu()
+                hideOverlayPanel()
                 true
             } else {
                 false
             }
         }
 
-        windowManager.addView(container, menuParams)
-        menuView = container
+        windowManager.addView(container, params)
+        overlayPanelView = container
     }
 
-    private fun hideBubbleMenu() {
-        menuView?.let { runCatching { windowManager.removeView(it) } }
-        menuView = null
-    }
+    private fun showOverlayAvatarPicker() {
+        hideOverlayPanel()
+        val density = resources.displayMetrics.density
+        val pad = (14 * density).toInt()
 
-    private fun openMainActivityWithAction(actionName: String) {
-        val intent = Intent(this, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            putExtra(MainActivity.EXTRA_OPEN_ACTION, actionName)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad)
+            background = createOverlayCardDrawable()
+            elevation = 16f
         }
-        startActivity(intent)
+
+        val header = TextView(this).apply {
+            text = getString(R.string.title_choose_mascot)
+            textSize = 15f
+            setTextColor(Color.WHITE)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+            setPadding(0, 0, 0, (8 * density).toInt())
+        }
+        root.addView(header)
+
+        val scroll = ScrollView(this)
+        val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+
+        MascotType.entries.forEach { item ->
+            val row = LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(0, (6 * density).toInt(), 0, (6 * density).toInt())
+                setOnClickListener {
+                    prefs.mascot = item
+                    livingMascot.setMascot(item)
+                    hideOverlayPanel()
+                }
+            }
+            val img = ImageView(this).apply {
+                setImageResource(item.drawableRes)
+                scaleType = ImageView.ScaleType.CENTER_CROP
+            }
+            row.addView(img, LinearLayout.LayoutParams((40 * density).toInt(), (40 * density).toInt()))
+
+            val tv = TextView(this).apply {
+                text = if (item == prefs.mascot) "  ${item.label} ✓" else "  ${item.label}"
+                textSize = 14f
+                setTextColor(Color.WHITE)
+            }
+            row.addView(tv)
+            list.addView(row)
+        }
+
+        scroll.addView(list)
+        root.addView(scroll, LinearLayout.LayoutParams((250 * density).toInt(), (280 * density).toInt()))
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_WATCH_OUTSIDE_TOUCH,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.CENTER
+        }
+        root.setOnTouchListener { _, event ->
+            if (event.action == MotionEvent.ACTION_OUTSIDE) {
+                hideOverlayPanel()
+                true
+            } else {
+                false
+            }
+        }
+        windowManager.addView(root, params)
+        overlayPanelView = root
+    }
+
+    private fun showOverlayTextInput() {
+        hideOverlayPanel()
+        val density = resources.displayMetrics.density
+        val pad = (14 * density).toInt()
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad)
+            background = createOverlayCardDrawable()
+            elevation = 16f
+        }
+
+        val title = TextView(this).apply {
+            text = "📋 " + getString(R.string.menu_paste_text)
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }
+        root.addView(title)
+
+        val editText = EditText(this).apply {
+            hint = getString(R.string.hint_text_input)
+            setHintTextColor(Color.parseColor("#88FFFFFF"))
+            setTextColor(Color.WHITE)
+            textSize = 14f
+            minLines = 2
+            maxLines = 4
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    // Faz o bichinho olhar para baixo enquanto você digita!
+                    livingMascot.setLookingDown(!s.isNullOrEmpty())
+                }
+                override fun afterTextChanged(s: Editable?) {}
+            })
+        }
+        root.addView(editText, LinearLayout.LayoutParams((280 * density).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT))
+
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            setPadding(0, (8 * density).toInt(), 0, 0)
+        }
+
+        val btnPaste = Button(this).apply {
+            text = "Colar"
+            setOnClickListener {
+                val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                val clipText = cm.primaryClip?.getItemAt(0)?.text?.toString().orEmpty()
+                if (clipText.isNotEmpty()) {
+                    editText.setText(clipText)
+                    editText.setSelection(clipText.length)
+                }
+            }
+        }
+        val btnTranslate = Button(this).apply {
+            text = "Traduzir"
+            setOnClickListener {
+                val input = editText.text?.toString()?.trim().orEmpty()
+                livingMascot.setLookingDown(false)
+                hideOverlayPanel()
+                if (input.isNotEmpty()) {
+                    serviceScope.launch(Dispatchers.IO) {
+                        runCatching {
+                            val translated = TranslationEngine.translateText(input, prefs.resolvedTargetLang())
+                            withContext(Dispatchers.Main) {
+                                deliverTranslation(input, translated)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        val btnClose = Button(this).apply {
+            text = "✖"
+            setOnClickListener {
+                livingMascot.setLookingDown(false)
+                hideOverlayPanel()
+            }
+        }
+        btnRow.addView(btnPaste)
+        btnRow.addView(btnTranslate)
+        btnRow.addView(btnClose)
+        root.addView(btnRow)
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.CENTER
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        }
+
+        livingMascot.setLookingDown(true)
+        windowManager.addView(root, params)
+        overlayPanelView = root
+    }
+
+    private fun showOverlayQuickSettings() {
+        hideOverlayPanel()
+        val density = resources.displayMetrics.density
+        val pad = (14 * density).toInt()
+
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(pad, pad, pad, pad)
+            background = createOverlayCardDrawable()
+            elevation = 16f
+        }
+
+        val title = TextView(this).apply {
+            text = "⚙️ " + getString(R.string.menu_open_settings)
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setTypeface(typeface, android.graphics.Typeface.BOLD)
+        }
+        root.addView(title)
+
+        val providerText = TextView(this).apply {
+            text = "Provedor atual: ${prefs.provider.label} (toque para alternar)"
+            textSize = 12f
+            setTextColor(Color.parseColor("#93C5FD"))
+            setPadding(0, (8 * density).toInt(), 0, (6 * density).toInt())
+            setOnClickListener {
+                val list = listOf(SttProvider.GROQ, SttProvider.GEMINI, SttProvider.OPENAI)
+                val next = list[(list.indexOf(prefs.provider) + 1) % list.size]
+                prefs.provider = next
+                prefs.endpoint = next.defaultEndpoint
+                prefs.model = next.defaultModel
+                text = "Provedor atual: ${next.label} (toque para alternar)"
+            }
+        }
+        root.addView(providerText)
+
+        val etKey = EditText(this).apply {
+            hint = getString(R.string.settings_api_key_hint)
+            setHintTextColor(Color.parseColor("#88FFFFFF"))
+            setTextColor(Color.WHITE)
+            setText(prefs.apiKey)
+            textSize = 13f
+            addTextChangedListener(object : TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
+                    livingMascot.setLookingDown(true)
+                }
+                override fun afterTextChanged(s: Editable?) {}
+            })
+        }
+        root.addView(etKey, LinearLayout.LayoutParams((280 * density).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT))
+
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.END
+            setPadding(0, (8 * density).toInt(), 0, 0)
+        }
+        val btnSave = Button(this).apply {
+            text = getString(R.string.btn_save)
+            setOnClickListener {
+                prefs.apiKey = etKey.text?.toString().orEmpty()
+                if (prefs.provider == SttProvider.GOOGLE_DEVICE && prefs.apiKey.isNotBlank()) {
+                    prefs.provider = SttProvider.GROQ
+                    prefs.endpoint = SttProvider.GROQ.defaultEndpoint
+                    prefs.model = SttProvider.GROQ.defaultModel
+                }
+                livingMascot.setLookingDown(false)
+                hideOverlayPanel()
+                Toast.makeText(this@FloatingTranslatorService, "Salvo!", Toast.LENGTH_SHORT).show()
+            }
+        }
+        val btnClose = Button(this).apply {
+            text = "✖"
+            setOnClickListener {
+                livingMascot.setLookingDown(false)
+                hideOverlayPanel()
+            }
+        }
+        btnRow.addView(btnSave)
+        btnRow.addView(btnClose)
+        root.addView(btnRow)
+
+        val params = WindowManager.LayoutParams(
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.WRAP_CONTENT,
+            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
+            PixelFormat.TRANSLUCENT
+        ).apply {
+            gravity = Gravity.CENTER
+            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
+        }
+        windowManager.addView(root, params)
+        overlayPanelView = root
+    }
+
+    private fun hideOverlayPanel() {
+        overlayPanelView?.let { runCatching { windowManager.removeView(it) } }
+        overlayPanelView = null
+    }
+
+    private fun captureAndTranslateScreen() {
+        val projection = mediaProjection
+        if (projection == null) {
+            showOrUpdateSubtitle(prefs.mascot.label, "Captura de tela não autorizada.")
+            return
+        }
+
+        serviceScope.launch {
+            bubbleView.visibility = View.INVISIBLE
+            subtitleView?.visibility = View.INVISIBLE
+            delay(140)
+
+            val bitmap = withContext(Dispatchers.IO) {
+                captureSingleScreenBitmap(projection)
+            }
+
+            bubbleView.visibility = View.VISIBLE
+            subtitleView?.visibility = View.VISIBLE
+
+            if (bitmap == null) {
+                showOrUpdateSubtitle(prefs.mascot.label, getString(R.string.msg_screen_no_text))
+                return@launch
+            }
+
+            try {
+                val extracted = ScreenTextTranslator.extractText(bitmap)
+                bitmap.recycle()
+                if (extracted.isBlank()) {
+                    showOrUpdateSubtitle(prefs.mascot.label, getString(R.string.msg_screen_no_text))
+                    return@launch
+                }
+                val clipped = extracted.take(1500)
+                val translated = withContext(Dispatchers.IO) {
+                    TranslationEngine.translateText(clipped, prefs.resolvedTargetLang())
+                }
+                deliverTranslation(clipped, translated)
+            } catch (e: Exception) {
+                showOrUpdateSubtitle(prefs.mascot.label, getString(R.string.msg_error_prefix, e.message ?: "OCR"))
+            }
+        }
+    }
+
+    private fun captureSingleScreenBitmap(projection: MediaProjection): Bitmap? {
+        val metrics = resources.displayMetrics
+        val width = metrics.widthPixels
+        val height = metrics.heightPixels
+        val density = metrics.densityDpi
+
+        val imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
+        var virtualDisplay: VirtualDisplay? = null
+        return try {
+            virtualDisplay = projection.createVirtualDisplay(
+                "lor_screen_capture",
+                width,
+                height,
+                density,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                imageReader.surface,
+                null,
+                null
+            )
+            Thread.sleep(160)
+            val image = imageReader.acquireLatestImage() ?: return null
+            image.use { img ->
+                val plane = img.planes[0]
+                val buffer = plane.buffer
+                val pixelStride = plane.pixelStride
+                val rowStride = plane.rowStride
+                val rowPadding = rowStride - pixelStride * width
+                val rawBitmap = Bitmap.createBitmap(
+                    width + rowPadding / pixelStride,
+                    height,
+                    Bitmap.Config.ARGB_8888
+                )
+                rawBitmap.copyPixelsFromBuffer(buffer)
+                Bitmap.createBitmap(rawBitmap, 0, 0, width, height)
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "Screen capture failed", e)
+            null
+        } finally {
+            runCatching { virtualDisplay?.release() }
+            runCatching { imageReader.close() }
+        }
     }
 
     private fun startIdleAnimation() {
         idleAnimator?.cancel()
-        val scaleX = ObjectAnimator.ofFloat(avatarImage, View.SCALE_X, 1f, 1.06f).apply {
-            duration = 1400
+        val scaleX = ObjectAnimator.ofFloat(livingMascot, View.SCALE_X, 1f, 1.04f).apply {
+            duration = 1600
             repeatCount = ValueAnimator.INFINITE
             repeatMode = ValueAnimator.REVERSE
             interpolator = AccelerateDecelerateInterpolator()
         }
-        val scaleY = ObjectAnimator.ofFloat(avatarImage, View.SCALE_Y, 1f, 1.06f).apply {
-            duration = 1400
+        val scaleY = ObjectAnimator.ofFloat(livingMascot, View.SCALE_Y, 1f, 1.04f).apply {
+            duration = 1600
             repeatCount = ValueAnimator.INFINITE
             repeatMode = ValueAnimator.REVERSE
             interpolator = AccelerateDecelerateInterpolator()
@@ -450,42 +784,25 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun startTalkingAnimation() {
-        voiceWaveContainer.visibility = View.VISIBLE
+        livingMascot.setSpeaking(true)
         if (talkAnimator?.isRunning == true) return
 
-        val bounce = ObjectAnimator.ofFloat(bubbleView, View.TRANSLATION_Y, 0f, -10f, 0f).apply {
-            duration = 340
+        val bounce = ObjectAnimator.ofFloat(bubbleView, View.TRANSLATION_Y, 0f, -6f, 0f).apply {
+            duration = 420
             repeatCount = ValueAnimator.INFINITE
             interpolator = AccelerateDecelerateInterpolator()
         }
-        val tilt = ObjectAnimator.ofFloat(avatarImage, View.ROTATION, -4f, 4f).apply {
-            duration = 300
-            repeatCount = ValueAnimator.INFINITE
-            repeatMode = ValueAnimator.REVERSE
-        }
-        val anims = mutableListOf<android.animation.Animator>(bounce, tilt)
-        waveBars.forEachIndexed { index, bar ->
-            anims.add(
-                ObjectAnimator.ofFloat(bar, View.SCALE_Y, 0.4f, 1.35f).apply {
-                    duration = 220L + (index * 55L)
-                    repeatCount = ValueAnimator.INFINITE
-                    repeatMode = ValueAnimator.REVERSE
-                }
-            )
-        }
         talkAnimator = AnimatorSet().apply {
-            playTogether(anims)
+            playTogether(bounce)
             start()
         }
     }
 
     private fun stopTalkingAnimation() {
+        livingMascot.setSpeaking(false)
         talkAnimator?.cancel()
         talkAnimator = null
-        voiceWaveContainer.visibility = View.GONE
-        waveBars.forEach { it.scaleY = 1f }
         if (::bubbleView.isInitialized) bubbleView.translationY = 0f
-        if (::avatarImage.isInitialized) avatarImage.rotation = 0f
     }
 
     private fun interactWithMascot() {
@@ -506,7 +823,15 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
             val view = LayoutInflater.from(this).inflate(R.layout.floating_subtitle, null)
             tvSubOriginal = view.findViewById(R.id.tvSubOriginal)
             tvSubTranslated = view.findViewById(R.id.tvSubTranslated)
-            view.setOnClickListener { hideSubtitle() }
+            view.findViewById<View>(R.id.btnSubClose).setOnClickListener { hideSubtitle() }
+            view.findViewById<View>(R.id.btnSubCopy).setOnClickListener {
+                val text = tvSubTranslated?.text?.toString().orEmpty()
+                if (text.isNotEmpty()) {
+                    val cm = getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    cm.setPrimaryClip(ClipData.newPlainText("LOR Tradutor", text))
+                    Toast.makeText(this, R.string.msg_copied, Toast.LENGTH_SHORT).show()
+                }
+            }
 
             val params = WindowManager.LayoutParams(
                 WindowManager.LayoutParams.WRAP_CONTENT,
@@ -534,7 +859,7 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
     }
 
     private fun toggleTranslation() {
-        hideBubbleMenu()
+        hideOverlayPanel()
         if (isTranslating) {
             stopTranslationLoop()
         } else {
@@ -550,17 +875,24 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
         statusBadge.text = "ON"
         statusBadge.background = createPillDrawable(activeColor)
 
-        if (prefs.shouldUseDeviceGoogleSpeech(STT_API_KEY)) {
+        if (prefs.liveMicMode) {
             showOrUpdateSubtitle(prefs.mascot.label, getString(R.string.msg_mic_mode_hint))
             startGoogleDeviceSpeechLoop()
             return
         }
 
+        // Modo padrão: Áudio Interno do Celular / Apps (NÃO usa microfone!)
+        val hasCloudKey = !prefs.shouldUseDeviceGoogleSpeech(STT_API_KEY)
+        if (!hasCloudKey) {
+            showOrUpdateSubtitle(prefs.mascot.label, getString(R.string.msg_internal_needs_key))
+            stopTranslationLoopKeepSubtitle()
+            return
+        }
+
         val projection = mediaProjection
         if (projection == null) {
-            Log.w(TAG, "MediaProjection not initialized")
-            showOrUpdateSubtitle(prefs.mascot.label, getString(R.string.msg_mic_mode_hint))
-            startGoogleDeviceSpeechLoop()
+            showOrUpdateSubtitle(prefs.mascot.label, "MediaProjection indisponível.")
+            stopTranslationLoopKeepSubtitle()
             return
         }
 
@@ -723,23 +1055,20 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
         return sum.toDouble() / count
     }
 
-    private fun stopTranslationLoop() {
+    private fun stopTranslationLoopKeepSubtitle() {
         isTranslating = false
         captureJob?.cancel()
         captureJob = null
-
         runCatching {
             speechRecognizer?.stopListening()
             speechRecognizer?.destroy()
         }
         speechRecognizer = null
-
         runCatching {
             audioRecord?.stop()
             audioRecord?.release()
         }
         audioRecord = null
-
         if (::bubbleView.isInitialized) {
             val idleColor = Color.parseColor("#1E6FD9")
             bubbleView.background = createRingDrawable(idleColor)
@@ -748,7 +1077,21 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
                 statusBadge.background = createPillDrawable(idleColor)
             }
         }
+    }
+
+    private fun stopTranslationLoop() {
+        stopTranslationLoopKeepSubtitle()
         hideSubtitle()
+    }
+
+    private fun createOverlayCardDrawable(): GradientDrawable {
+        val density = resources.displayMetrics.density
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 18 * density
+            setColor(Color.parseColor("#F0141820"))
+            setStroke((1 * density).toInt(), Color.parseColor("#44FFFFFF"))
+        }
     }
 
     private fun createRingDrawable(color: Int): GradientDrawable {
@@ -791,7 +1134,7 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
         isRunning = false
         idleAnimator?.cancel()
         stopTalkingAnimation()
-        hideBubbleMenu()
+        hideOverlayPanel()
         stopTranslationLoop()
         serviceScope.cancel()
         runCatching { mediaProjection?.stop() }
