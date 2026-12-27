@@ -1,6 +1,6 @@
 {
-  "versionCode": 5,
-  "versionName": "1.4.0",
-  "apkUrl": "https://drive.google.com/uc?export=download&id=15J9-wwE04scFv6G6NfYnyx0nEtTesxaJ",
-  "notes": "Avatar vivo (pisca os olhos, olha para os lados e para baixo ao digitar, sorri e move lábios ao falar), Print+OCR offline da tela e todas as ações em sobreposição."
+  "versionCode": 6,
+  "versionName": "1.5.0",
+  "apkUrl": "https://drive.google.com/uc?export=download&id=1KBCeCznk9ghhrN6UF7jFvtalLQ74cgIc",
+  "notes": "Boca realista com dentes e língua, voz neural de alta qualidade vinculada por mascote e atalho para chave grátis do Gemini."
 }

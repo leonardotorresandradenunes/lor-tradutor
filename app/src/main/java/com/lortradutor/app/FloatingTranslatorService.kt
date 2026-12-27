@@ -27,6 +27,7 @@ import android.media.AudioRecord
 import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -178,8 +179,11 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
-            tts?.language = prefs.resolvedTtsLocale()
+            val targetLocale = prefs.resolvedTtsLocale()
+            tts?.language = targetLocale
+            applyBestNaturalVoice(targetLocale)
             tts?.setSpeechRate(prefs.speechRate)
+            tts?.setPitch(prefs.mascot.defaultPitch())
             tts?.setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -513,6 +517,23 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
         }
         root.addView(editText, LinearLayout.LayoutParams((280 * density).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT))
 
+        val btnGetKey = TextView(this).apply {
+            text = "🔑 Obter Chave Grátis (Google Gemini)"
+            textSize = 12f
+            setTextColor(Color.parseColor("#34D399"))
+            setPadding(0, (4 * density).toInt(), 0, (8 * density).toInt())
+            setOnClickListener {
+                runCatching {
+                    startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey")).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    )
+                }
+            }
+        }
+        root.addView(btnGetKey)
+
         val btnRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END
@@ -627,6 +648,23 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
             })
         }
         root.addView(etKey, LinearLayout.LayoutParams((280 * density).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT))
+
+        val btnGetKey = TextView(this).apply {
+            text = "🔑 Obter Chave Grátis (Google Gemini)"
+            textSize = 12f
+            setTextColor(Color.parseColor("#34D399"))
+            setPadding(0, (4 * density).toInt(), 0, (8 * density).toInt())
+            setOnClickListener {
+                runCatching {
+                    startActivity(
+                        Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey")).apply {
+                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                        }
+                    )
+                }
+            }
+        }
+        root.addView(btnGetKey)
 
         val btnRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
@@ -1033,13 +1071,38 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
+    private fun applyBestNaturalVoice(locale: Locale) {
+        val engine = tts ?: return
+        val voices = runCatching { engine.voices }.getOrNull() ?: return
+        val savedName = prefs.ttsVoiceName
+        if (savedName.isNotEmpty()) {
+            voices.firstOrNull { it.name == savedName }?.let {
+                engine.voice = it
+                return
+            }
+        }
+        val best = voices
+            .filter { it.locale.language.equals(locale.language, ignoreCase = true) }
+            .sortedWith(
+                compareByDescending<android.speech.tts.Voice> { it.quality }
+                    .thenByDescending { !it.isNetworkConnectionRequired }
+            )
+            .firstOrNull()
+        if (best != null) {
+            engine.voice = best
+        }
+    }
+
     private fun deliverTranslation(original: String, translated: String) {
         if (prefs.outputMode != OutputMode.AUDIO_ONLY) {
             showOrUpdateSubtitle(original, translated)
         }
         if (prefs.outputMode != OutputMode.TEXT_ONLY && ttsReady) {
-            tts?.language = prefs.resolvedTtsLocale()
+            val locale = prefs.resolvedTtsLocale()
+            tts?.language = locale
+            applyBestNaturalVoice(locale)
             tts?.setSpeechRate(prefs.speechRate)
+            tts?.setPitch(prefs.mascot.defaultPitch())
             tts?.speak(translated, TextToSpeech.QUEUE_ADD, null, System.nanoTime().toString())
         }
     }

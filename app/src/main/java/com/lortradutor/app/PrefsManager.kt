@@ -68,6 +68,14 @@ enum class MascotType(
         greetingEn = "LOR Orb active! Press play anytime."
     );
 
+    fun defaultPitch(): Float = when (this) {
+        JENIFFER, JENIFFER_PETER_PAN -> 1.05f
+        PETER_PAN -> 1.25f
+        FOX, CAT -> 1.12f
+        LOR_BOT -> 0.94f
+        OWL, ORB -> 1.0f
+    }
+
     fun greeting(): String =
         if (Locale.getDefault().language.equals("pt", ignoreCase = true)) greetingPt else greetingEn
 
@@ -181,6 +189,10 @@ class PrefsManager(context: Context) {
         get() = prefs.getBoolean(KEY_LIVE_MIC_MODE, false)
         set(value) = prefs.edit().putBoolean(KEY_LIVE_MIC_MODE, value).apply()
 
+    var ttsVoiceName: String
+        get() = prefs.getString(KEY_TTS_VOICE, "")?.trim().orEmpty()
+        set(value) = prefs.edit().putString(KEY_TTS_VOICE, value.trim()).apply()
+
     fun resolvedTargetLang(): String {
         val custom = targetLang
         if (custom.isNotEmpty()) return custom
@@ -231,5 +243,6 @@ class PrefsManager(context: Context) {
         private const val KEY_SPEECH_RATE = "speech_rate"
         private const val KEY_MASCOT = "mascot_type"
         private const val KEY_LIVE_MIC_MODE = "live_mic_mode"
+        private const val KEY_TTS_VOICE = "tts_voice_name"
     }
 }

@@ -58,7 +58,11 @@ class LivingMascotView(context: Context) : View(context) {
     }
     private val tonguePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.FILL
-        color = Color.parseColor("#E06D7C")
+        color = Color.parseColor("#E57382")
+    }
+    private val teethPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        style = Paint.Style.FILL
+        color = Color.parseColor("#FFF8F2")
     }
     private val lipPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -278,21 +282,32 @@ class LivingMascotView(context: Context) : View(context) {
         mouthPath.reset()
         mouthPath.moveTo(mx - halfW, my)
         mouthPath.quadTo(mx, my - openH * 0.45f, mx + halfW, my)
-        mouthPath.quadTo(mx, my + openH * 1.25f, mx - halfW, my)
+        mouthPath.quadTo(mx, my + openH * 1.35f, mx - halfW, my)
         mouthPath.close()
         canvas.drawPath(mouthPath, mouthInteriorPaint)
 
-        // Subtle tongue hint when open
-        if (speakProgress > 0.45f) {
+        // Upper teeth & tongue clipped inside mouth cavity
+        if (speakProgress > 0.25f) {
             canvas.save()
             canvas.clipPath(mouthPath)
-            canvas.drawOval(
-                mx - halfW * 0.55f,
-                my + openH * 0.25f,
-                mx + halfW * 0.55f,
-                my + openH * 1.25f,
-                tonguePaint
+            // Upper teeth arc
+            canvas.drawRect(
+                mx - halfW * 0.78f,
+                my - openH * 0.55f,
+                mx + halfW * 0.78f,
+                my + openH * 0.18f,
+                teethPaint
             )
+            // Tongue at bottom
+            if (speakProgress > 0.35f) {
+                canvas.drawOval(
+                    mx - halfW * 0.62f,
+                    my + openH * 0.28f,
+                    mx + halfW * 0.62f,
+                    my + openH * 1.45f,
+                    tonguePaint
+                )
+            }
             canvas.restore()
         }
 

@@ -171,8 +171,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     override fun onInit(status: Int) {
         if (status == TextToSpeech.SUCCESS) {
-            tts?.language = prefs.resolvedTtsLocale()
+            val locale = prefs.resolvedTtsLocale()
+            tts?.language = locale
+            val best = runCatching { tts?.voices }.getOrNull()
+                ?.filter { it.locale.language.equals(locale.language, ignoreCase = true) }
+                ?.maxByOrNull { it.quality }
+            if (best != null) tts?.voice = best
             tts?.setSpeechRate(prefs.speechRate)
+            tts?.setPitch(prefs.mascot.defaultPitch())
             tts?.setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -383,6 +389,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         tts?.language = prefs.resolvedTtsLocale()
         tts?.setSpeechRate(prefs.speechRate)
+        tts?.setPitch(prefs.mascot.defaultPitch())
         tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, System.nanoTime().toString())
     }
 
