@@ -105,6 +105,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
         prefs = PrefsManager(this)
         tts = TextToSpeech(this, this)
+        binding.ivMascotPreview.setImageResource(prefs.mascot.drawableRes)
 
         binding.btnStartBubble.setOnClickListener {
             requestPermissionsAndStart()
@@ -340,6 +341,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
 
     private fun showSettingsDialog() {
         val dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_settings, null)
+        val spinnerMascot = dialogView.findViewById<Spinner>(R.id.spinnerMascot)
         val tvGoogleStatus = dialogView.findViewById<TextView>(R.id.tvGoogleAccountStatus)
         val btnGoogleSignIn = dialogView.findViewById<MaterialButton>(R.id.btnGoogleSignIn)
         val btnGoogleSignOut = dialogView.findViewById<MaterialButton>(R.id.btnGoogleSignOut)
@@ -361,6 +363,14 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         val rgOutputMode = dialogView.findViewById<RadioGroup>(R.id.rgOutputMode)
         val tvSpeechRateLabel = dialogView.findViewById<TextView>(R.id.tvSpeechRateLabel)
         val sliderSpeechRate = dialogView.findViewById<Slider>(R.id.sliderSpeechRate)
+
+        val mascots = MascotType.entries
+        spinnerMascot.adapter = ArrayAdapter(
+            this,
+            android.R.layout.simple_spinner_dropdown_item,
+            mascots.map { it.label }
+        )
+        spinnerMascot.setSelection(mascots.indexOf(prefs.mascot).coerceAtLeast(0))
 
         val providers = SttProvider.entries
         spinnerProvider.adapter = ArrayAdapter(
@@ -408,6 +418,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             .setTitle(R.string.settings_title)
             .setView(dialogView)
             .setPositiveButton(R.string.btn_save) { _, _ ->
+                val chosenMascot = mascots[spinnerMascot.selectedItemPosition]
+                prefs.mascot = chosenMascot
+                binding.ivMascotPreview.setImageResource(chosenMascot.drawableRes)
                 prefs.provider = providers[spinnerProvider.selectedItemPosition]
                 prefs.apiKey = etApiKey.text?.toString().orEmpty()
                 prefs.endpoint = etEndpoint.text?.toString().orEmpty()

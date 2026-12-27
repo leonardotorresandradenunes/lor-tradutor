@@ -22,6 +22,7 @@
     <string name="label_translated">Traduzido</string>
 
     <string name="settings_title">Configurações do Tradutor</string>
+    <string name="settings_mascot">Bichinho Virtual (Mascote)</string>
     <string name="settings_google_account">Conta Google</string>
     <string name="settings_google_not_signed_in">Não conectado</string>
     <string name="settings_google_signed_in">Conectado: %1$s</string>

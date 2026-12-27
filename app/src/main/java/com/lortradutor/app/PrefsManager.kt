@@ -1,7 +1,81 @@
 package com.lortradutor.app
 
 import android.content.Context
+import androidx.annotation.DrawableRes
 import java.util.Locale
+
+enum class MascotType(
+    val id: String,
+    val label: String,
+    @DrawableRes val drawableRes: Int,
+    val greetingPt: String,
+    val greetingEn: String
+) {
+    JENIFFER_PETER_PAN(
+        id = "jeniffer_peter_pan",
+        label = "Jeniffer & Peter Pan",
+        drawableRes = R.drawable.mascot_avatar,
+        greetingPt = "Oi! Eu e o Peter Pan estamos prontos pra traduzir!",
+        greetingEn = "Hi! Peter Pan and I are ready to translate!"
+    ),
+    JENIFFER(
+        id = "jeniffer",
+        label = "Jeniffer",
+        drawableRes = R.drawable.mascot_jeniffer,
+        greetingPt = "Oi! Estou ouvindo e traduzindo pra você!",
+        greetingEn = "Hi! I am listening and translating for you!"
+    ),
+    PETER_PAN(
+        id = "peter_pan",
+        label = "Peter Pan (Pet)",
+        drawableRes = R.drawable.mascot_peter_pan,
+        greetingPt = "Au au! Peter Pan pronto pra traduzir!",
+        greetingEn = "Woof! Peter Pan is ready to translate!"
+    ),
+    LOR_BOT(
+        id = "lor_bot",
+        label = "LOR-Bot",
+        drawableRes = R.drawable.mascot_lorbot,
+        greetingPt = "LOR-Bot online! Modo tradução pronto.",
+        greetingEn = "LOR-Bot online! Translation mode ready."
+    ),
+    OWL(
+        id = "owl",
+        label = "Coruja Cyber LOR",
+        drawableRes = R.drawable.mascot_owl,
+        greetingPt = "Coruja LOR ativa! Monitorando idiomas.",
+        greetingEn = "Cyber Owl active! Monitoring languages."
+    ),
+    FOX(
+        id = "fox",
+        label = "Raposinha Tech LOR",
+        drawableRes = R.drawable.mascot_fox,
+        greetingPt = "Raposinha conectada! Vamos traduzir?",
+        greetingEn = "Tech Fox connected! Shall we translate?"
+    ),
+    CAT(
+        id = "cat",
+        label = "Gatinho Sinal LOR",
+        drawableRes = R.drawable.mascot_cat,
+        greetingPt = "Miau! Sinal forte e tradução pronta!",
+        greetingEn = "Meow! Strong signal and ready to translate!"
+    ),
+    ORB(
+        id = "orb",
+        label = "Orbe Vivo LOR",
+        drawableRes = R.drawable.mascot_orb,
+        greetingPt = "Orbe LOR ativo! Pode dar o play.",
+        greetingEn = "LOR Orb active! Press play anytime."
+    );
+
+    fun greeting(): String =
+        if (Locale.getDefault().language.equals("pt", ignoreCase = true)) greetingPt else greetingEn
+
+    companion object {
+        fun fromId(id: String?): MascotType =
+            entries.firstOrNull { it.id == id } ?: JENIFFER_PETER_PAN
+    }
+}
 
 enum class OutputMode(val value: String) {
     BOTH("both"),
@@ -93,6 +167,10 @@ class PrefsManager(context: Context) {
         get() = prefs.getFloat(KEY_SPEECH_RATE, 1.15f)
         set(value) = prefs.edit().putFloat(KEY_SPEECH_RATE, value).apply()
 
+    var mascot: MascotType
+        get() = MascotType.fromId(prefs.getString(KEY_MASCOT, MascotType.JENIFFER_PETER_PAN.id))
+        set(value) = prefs.edit().putString(KEY_MASCOT, value.id).apply()
+
     fun resolvedTargetLang(): String {
         val custom = targetLang
         if (custom.isNotEmpty()) return custom
@@ -132,5 +210,6 @@ class PrefsManager(context: Context) {
         private const val KEY_TARGET_LANG = "target_lang"
         private const val KEY_OUTPUT_MODE = "output_mode"
         private const val KEY_SPEECH_RATE = "speech_rate"
+        private const val KEY_MASCOT = "mascot_type"
     }
 }

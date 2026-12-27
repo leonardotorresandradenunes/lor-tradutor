@@ -1,5 +1,8 @@
 package com.lortradutor.app
 
+import android.animation.AnimatorSet
+import android.animation.ObjectAnimator
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.Notification
@@ -21,13 +24,16 @@ import android.media.projection.MediaProjectionManager
 import android.os.Build
 import android.os.IBinder
 import android.speech.tts.TextToSpeech
+import android.speech.tts.UtteranceProgressListener
 import android.util.Log
 import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.view.ViewOutlineProvider
 import android.view.WindowManager
+import android.view.animation.AccelerateDecelerateInterpolator
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.TextView
@@ -64,7 +70,10 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
     private lateinit var prefs: PrefsManager
     private lateinit var windowManager: WindowManager
     private lateinit var bubbleView: FrameLayout
+    private lateinit var avatarImage: ImageView
     private lateinit var statusBadge: TextView
+    private var idleAnimator: AnimatorSet? = null
+    private var talkAnimator: AnimatorSet? = null
     private var subtitleView: View? = null
     private var tvSubOriginal: TextView? = null
     private var tvSubTranslated: TextView? = null
@@ -123,6 +132,20 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
                     .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
                     .build()
             )
+            tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) {
+                    serviceScope.launch(Dispatchers.Main) { startTalkingAnimation() }
+                }
+
+                override fun onDone(utteranceId: String?) {
+                    serviceScope.launch(Dispatchers.Main) { stopTalkingAnimation() }
+                }
+
+                @Deprecated("Deprecated in Java")
+                override fun onError(utteranceId: String?) {
+                    serviceScope.launch(Dispatchers.Main) { stopTalkingAnimation() }
+                }
+            })
             ttsReady = true
         }
     }
@@ -139,8 +162,8 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
             elevation = 12f
         }
 
-        val avatarImage = ImageView(this).apply {
-            setImageResource(R.drawable.mascot_avatar)
+        avatarImage = ImageView(this).apply {
+            setImageResource(prefs.mascot.drawableRes)
             scaleType = ImageView.ScaleType.CENTER_CROP
             outlineProvider = object : ViewOutlineProvider() {
                 override fun getOutline(view: View, outline: Outline) {
@@ -194,6 +217,8 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
         var initialTouchX = 0f
         var initialTouchY = 0f
         var moved = false
+        var downTime = 0L
+        val longPressTimeout = ViewConfiguration.getLongPressTimeout().toLong()
 
         bubbleView.setOnTouchListener { _, event ->
             when (event.action) {
@@ -203,6 +228,7 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
                     initialTouchX = event.rawX
                     initialTouchY = event.rawY
                     moved = false
+                    downTime = System.currentTimeMillis()
                     true
                 }
                 MotionEvent.ACTION_MOVE -> {
@@ -218,7 +244,12 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
                 }
                 MotionEvent.ACTION_UP -> {
                     if (!moved) {
-                        toggleTranslation()
+                        val heldMs = System.currentTimeMillis() - downTime
+                        if (heldMs >= longPressTimeout) {
+                            interactWithMascot()
+                        } else {
+                            toggleTranslation()
+                        }
                     }
                     true
                 }
@@ -227,6 +258,62 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
         }
 
         windowManager.addView(bubbleView, params)
+        startIdleAnimation()
+    }
+
+    private fun startIdleAnimation() {
+        idleAnimator?.cancel()
+        val scaleX = ObjectAnimator.ofFloat(avatarImage, View.SCALE_X, 1f, 1.06f).apply {
+            duration = 1400
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.REVERSE
+            interpolator = AccelerateDecelerateInterpolator()
+        }
+        val scaleY = ObjectAnimator.ofFloat(avatarImage, View.SCALE_Y, 1f, 1.06f).apply {
+            duration = 1400
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.REVERSE
+            interpolator = AccelerateDecelerateInterpolator()
+        }
+        idleAnimator = AnimatorSet().apply {
+            playTogether(scaleX, scaleY)
+            start()
+        }
+    }
+
+    private fun startTalkingAnimation() {
+        if (talkAnimator?.isRunning == true) return
+        val bounce = ObjectAnimator.ofFloat(bubbleView, View.TRANSLATION_Y, 0f, -10f, 0f).apply {
+            duration = 360
+            repeatCount = ValueAnimator.INFINITE
+            interpolator = AccelerateDecelerateInterpolator()
+        }
+        val tilt = ObjectAnimator.ofFloat(avatarImage, View.ROTATION, -5f, 5f).apply {
+            duration = 320
+            repeatCount = ValueAnimator.INFINITE
+            repeatMode = ValueAnimator.REVERSE
+        }
+        talkAnimator = AnimatorSet().apply {
+            playTogether(bounce, tilt)
+            start()
+        }
+    }
+
+    private fun stopTalkingAnimation() {
+        talkAnimator?.cancel()
+        talkAnimator = null
+        if (::bubbleView.isInitialized) bubbleView.translationY = 0f
+        if (::avatarImage.isInitialized) avatarImage.rotation = 0f
+    }
+
+    private fun interactWithMascot() {
+        val mascot = prefs.mascot
+        val greeting = mascot.greeting()
+        showOrUpdateSubtitle(mascot.label, greeting)
+        if (ttsReady) {
+            tts?.setSpeechRate(prefs.speechRate)
+            tts?.speak(greeting, TextToSpeech.QUEUE_FLUSH, null, "mascot_greeting_${System.nanoTime()}")
+        }
     }
 
     private fun showOrUpdateSubtitle(original: String, translated: String) {
@@ -444,6 +531,8 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
     }
 
     override fun onDestroy() {
+        idleAnimator?.cancel()
+        stopTalkingAnimation()
         stopTranslationLoop()
         serviceScope.cancel()
         runCatching { mediaProjection?.stop() }
