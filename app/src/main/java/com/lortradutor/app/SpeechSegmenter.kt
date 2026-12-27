@@ -41,6 +41,13 @@ class SpeechSegmenter(
         return done
     }
 
+    /** Entrega a frase em andamento, para quando o som para de chegar sem uma pausa no fim. */
+    fun flush(): ByteArray? {
+        val result = if (speechMs >= minSpeechMs) phrase.toByteArray() else null
+        reset()
+        return result
+    }
+
     fun reset() {
         phrase.reset()
         previousFrame = ByteArray(0)

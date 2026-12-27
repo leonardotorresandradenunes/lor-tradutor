@@ -92,6 +92,7 @@ class FloatingTranslatorService : Service() {
         private const val MIC_MIN_LEVEL = 150.0
         private const val INTERNAL_MIN_LEVEL = 40.0
         private const val MUTE_WARNING_MS = 5000L
+        private const val STALL_MS = 700L
     }
 
     private lateinit var prefs: PrefsManager
@@ -126,9 +127,13 @@ class FloatingTranslatorService : Service() {
         prefs = PrefsManager(this)
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         synthesizer = VoiceSynthesizer(this, prefs)
-        voice = VoiceQueue(serviceScope, synthesizer, prefs) { speaking ->
-            if (speaking) startTalkingAnimation() else stopTalkingAnimation()
-        }
+        voice = VoiceQueue(
+            serviceScope,
+            synthesizer::synthesize,
+            prefs,
+            onSpeaking = { if (it) startTalkingAnimation() else stopTalkingAnimation() },
+            onFailed = { Toast.makeText(this, R.string.msg_voice_failed, Toast.LENGTH_LONG).show() }
+        )
         createNotificationChannel()
     }
 
@@ -899,9 +904,28 @@ class FloatingTranslatorService : Service() {
         var mutedSince = 0L
         var warned = false
         var wasHearing = false
+        var lastDataAt = SystemClock.elapsedRealtime()
+
+        suspend fun showHearing() {
+            if (segmenter.hearingSpeech == wasHearing) return
+            wasHearing = segmenter.hearingSpeech
+            val label = if (wasHearing) "🎧" else "ON"
+            withContext(Dispatchers.Main) { if (isTranslating) statusBadge.text = label }
+        }
 
         while (isActive) {
-            val read = recorder.read(buffer, 0, buffer.size)
+            val read = recorder.read(buffer, 0, buffer.size, AudioRecord.READ_NON_BLOCKING)
+            if (read == 0) {
+                // Alguns aparelhos param de mandar som quando o áudio acaba, em vez de mandar
+                // silêncio. Sem isto, a última frase só sairia quando outro áudio tocasse.
+                if (SystemClock.elapsedRealtime() - lastDataAt > STALL_MS) {
+                    segmenter.flush()?.let { phrases.trySend(it) }
+                    showHearing()
+                }
+                delay(20)
+                continue
+            }
+            lastDataAt = SystemClock.elapsedRealtime()
             if (read < 0) {
                 withContext(Dispatchers.Main) {
                     if (isActive) {
@@ -912,7 +936,9 @@ class FloatingTranslatorService : Service() {
                 break
             }
             if (useMic && voice.isSpeaking) {
-                segmenter.reset()
+                // Guarda o que a pessoa disse antes de a nossa voz começar.
+                segmenter.flush()?.let { phrases.trySend(it) }
+                showHearing()
                 continue
             }
 
@@ -933,11 +959,7 @@ class FloatingTranslatorService : Service() {
             }
 
             segmenter.feed(buffer, read).forEach { phrases.trySend(it) }
-            if (segmenter.hearingSpeech != wasHearing) {
-                wasHearing = segmenter.hearingSpeech
-                val label = if (wasHearing) "🎧" else "ON"
-                withContext(Dispatchers.Main) { if (isTranslating) statusBadge.text = label }
-            }
+            showHearing()
         }
     }
 
@@ -1005,14 +1027,17 @@ class FloatingTranslatorService : Service() {
         try {
             val target = prefs.resolvedTargetLang()
             val transcript = TranslationEngine.transcribe(pcm, prefs)
-            if (transcript.text.isBlank()) return
+            if (transcript.text.isBlank()) {
+                withContext(Dispatchers.Main) { showStatus(getString(R.string.msg_not_understood)) }
+                return
+            }
             val translation = TranslationEngine.translate(transcript.text, target)
             withContext(Dispatchers.Main) {
+                val same = translation.isUnchangedFrom(transcript.text, target)
                 deliverTranslation(
-                    transcript.text,
+                    if (same) getString(R.string.msg_same_language) else transcript.text,
                     translation.text,
-                    speak = !translation.isAlreadyIn(target),
-                    live = true
+                    speak = !same
                 )
             }
         } catch (e: CancellationException) {
@@ -1028,15 +1053,14 @@ class FloatingTranslatorService : Service() {
     private fun deliverTranslation(
         original: String,
         translated: String,
-        speak: Boolean = true,
-        live: Boolean = false
+        speak: Boolean = true
     ) {
         if (prefs.outputMode == OutputMode.AUDIO_ONLY) {
             hideSubtitle()
         } else {
             showOrUpdateSubtitle(original, translated)
         }
-        if (speak && prefs.outputMode != OutputMode.TEXT_ONLY) voice.say(translated, live)
+        if (speak && prefs.outputMode != OutputMode.TEXT_ONLY) voice.say(translated)
     }
 
     private fun stopTranslationLoopKeepSubtitle() {

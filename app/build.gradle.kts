@@ -11,8 +11,8 @@ android {
         applicationId = "com.lortradutor.app"
         minSdk = 29
         targetSdk = 34
-        versionCode = 8
-        versionName = "2.0.0"
+        versionCode = 9
+        versionName = "2.0.1"
     }
 
     buildTypes {

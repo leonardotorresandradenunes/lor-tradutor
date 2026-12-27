@@ -159,15 +159,17 @@ class VideoActivity : AppCompatActivity() {
             player.prepare()
             // Acelera um pouco só quando a tradução é mais longa que a fala original.
             val needed = player.duration.toFloat() / cue.slotMs
-            player.playbackParams = player.playbackParams.setSpeed(
-                maxOf(prefs.speechRate, needed.coerceAtMost(MAX_SPEED))
-            )
             player.setOnCompletionListener {
                 if (voicePlayer === it) voicePlayer = null
                 it.release()
             }
             voicePlayer = player
             player.start()
+            runCatching {
+                player.playbackParams = player.playbackParams.setSpeed(
+                    maxOf(prefs.speechRate, needed.coerceAtMost(MAX_SPEED))
+                )
+            }
         } catch (e: Exception) {
             voicePlayer = null
             player.release()

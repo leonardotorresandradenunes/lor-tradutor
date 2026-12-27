@@ -43,7 +43,12 @@ class SettingsActivity : AppCompatActivity() {
         setContentView(binding.root)
         prefs = PrefsManager(this)
         synthesizer = VoiceSynthesizer(this, prefs)
-        voice = VoiceQueue(lifecycleScope, synthesizer, prefs)
+        voice = VoiceQueue(
+            lifecycleScope,
+            synthesizer::synthesize,
+            prefs,
+            onFailed = { Toast.makeText(this, R.string.msg_voice_failed, Toast.LENGTH_LONG).show() }
+        )
         waitingForKey = savedInstanceState?.getBoolean(STATE_WAITING) ?: false
 
         binding.toolbar.setNavigationOnClickListener { finish() }

@@ -66,6 +66,16 @@ class GeminiClientTest {
     }
 
     @Test
+    fun `empty answer is checked by another model`() {
+        server.enqueue(answer("""{"text":""}"""))
+        server.enqueue(answer("""{"text":"[{\"start\":0,\"end\":1,\"text\":\"Hi\"}]"}"""))
+        assertEquals("Hi", client.transcribe(ByteArray(4), "k", retryIfEmpty = true).text)
+        server.enqueue(answer("""{"text":""}"""))
+        server.enqueue(failure(429, "quota"))
+        assertEquals("", client.transcribe(ByteArray(4), "k", retryIfEmpty = true).text)
+    }
+
+    @Test
     fun `bad key stops at once`() {
         server.enqueue(MockResponse().setResponseCode(400).setBody(
             """{"error":{"message":"API key not valid.","details":[{"reason":"API_KEY_INVALID"}]}}"""

@@ -13,10 +13,15 @@ import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 data class Translation(val text: String, val sourceLang: String) {
-    /** Verdadeiro quando a fala já estava no idioma de destino. */
-    fun isAlreadyIn(targetLang: String): Boolean =
-        sourceLang.isNotEmpty() &&
-            sourceLang.substringBefore('-').equals(targetLang.substringBefore('-'), ignoreCase = true)
+    /**
+     * Verdadeiro quando a fala já estava no idioma de destino. O idioma detectado erra em frases
+     * curtas, então o texto também precisa ter ficado igual.
+     */
+    fun isUnchangedFrom(original: String, targetLang: String): Boolean =
+        sourceLang.substringBefore('-').equals(targetLang.substringBefore('-'), ignoreCase = true) &&
+            letters(text) == letters(original)
+
+    private fun letters(value: String) = value.filter { it.isLetterOrDigit() }.lowercase()
 }
 
 data class Subtitle(
@@ -48,7 +53,10 @@ object TranslationEngine {
         val wav = PcmAudio.toWav(pcm)
         return when (val provider = prefs.effectiveProvider()) {
             SttProvider.GEMINI ->
-                GeminiClient.shared.transcribe(wav, prefs.apiKey, prefs.geminiModel, withTimestamps)
+                GeminiClient.shared.transcribe(
+                    wav, prefs.apiKey, prefs.geminiModel, withTimestamps,
+                    retryIfEmpty = pcm.size > 1000 * PcmAudio.BYTES_PER_MS
+                )
             else -> transcribeWithWhisper(
                 wav, prefs.apiKey, prefs.endpointFor(provider), prefs.modelFor(provider)
             )

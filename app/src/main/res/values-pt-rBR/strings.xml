@@ -112,4 +112,7 @@
     <string name="err_invalid_key">O serviço recusou a chave. Confira a chave nas Configurações. (%1$s)</string>
     <string name="err_quota">O limite de uso foi atingido. Espere um minuto e tente de novo.</string>
     <string name="err_network">Sem conexão com o serviço. Confira a internet.</string>
+    <string name="msg_not_understood">Ouvi um som, mas não entendi a fala. Se tinha alguém falando, toque o áudio de novo.</string>
+    <string name="msg_same_language">Já está no seu idioma</string>
+    <string name="msg_voice_failed">Não consegui gerar a voz agora. A tradução está no texto.</string>
 </resources>

@@ -112,4 +112,7 @@
     <string name="err_invalid_key">The service refused the key. Check it in Settings. (%1$s)</string>
     <string name="err_quota">Usage limit reached. Wait a minute and try again.</string>
     <string name="err_network">Could not reach the service. Check your internet.</string>
+    <string name="msg_not_understood">I heard a sound but could not make out speech. If someone was talking, play it again.</string>
+    <string name="msg_same_language">Already in your language</string>
+    <string name="msg_voice_failed">Could not create the voice right now. The translation is in the text.</string>
 </resources>

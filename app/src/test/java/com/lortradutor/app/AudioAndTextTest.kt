@@ -41,6 +41,21 @@ class AudioAndTextTest {
     }
 
     @Test
+    fun `phrase is delivered when the sound stops arriving`() {
+        val segmenter = SpeechSegmenter()
+        assertEquals(emptyList<Int>(), feedAll(segmenter, tone(2000, 3000)))
+        assertTrue(segmenter.flush()!!.size >= 2000 * PcmAudio.BYTES_PER_MS)
+        assertEquals(null, segmenter.flush())
+    }
+
+    @Test
+    fun `only stays silent when nothing was translated`() {
+        assertTrue(Translation("Tudo bem?", "pt").isUnchangedFrom("tudo bem", "pt-BR"))
+        assertTrue(!Translation("Tudo bem", "pt").isUnchangedFrom("All good", "pt"))
+        assertTrue(!Translation("OK", "en").isUnchangedFrom("OK", "pt"))
+    }
+
+    @Test
     fun `long file is split at the quiet point without losing audio`() {
         val pcm = tone(115_000, 3000) + tone(500, 0) + tone(60_000, 3000)
         val ranges = PcmAudio.split(pcm)
@@ -62,7 +77,6 @@ class AudioAndTextTest {
     fun `reads google translate answer`() {
         val t = TranslationEngine.parseTranslation("""[[["Bom dia. ","Good morning. ",null],["Tudo bem?","OK?",null]],null,"en"]""")
         assertEquals(Translation("Bom dia. Tudo bem?", "en"), t)
-        assertTrue(Translation("x", "pt").isAlreadyIn("pt-BR"))
     }
 
     @Test

@@ -39,7 +39,7 @@ class GeminiClient(
 
     /** Falar precisa ser rápido: se demorar, usamos a voz do aparelho. */
     private val speechClient = client.newBuilder()
-        .callTimeout(20, TimeUnit.SECONDS)
+        .callTimeout(12, TimeUnit.SECONDS)
         .build()
 
     /** Modelos que falharam há pouco e até quando evitá-los. */
@@ -68,15 +68,37 @@ class GeminiClient(
         wavBytes: ByteArray,
         apiKey: String,
         preferredModel: String = "",
-        withTimestamps: Boolean = false
-    ): Transcript = withFallback(apiKey, candidates(preferredModel, LISTENING_MODELS)) { model ->
+        withTimestamps: Boolean = false,
+        retryIfEmpty: Boolean = false
+    ): Transcript {
+        val models = candidates(preferredModel, LISTENING_MODELS)
+        var used = ""
+        val first = withFallback(apiKey, models) { model ->
+            used = model
+            listen(model, wavBytes, apiKey, withTimestamps)
+        }
+        if (first.text.isNotBlank() || !retryIfEmpty) return first
+        // Havia som, mas o modelo não devolveu texto: outro modelo confere antes de desistir.
+        return try {
+            withFallback(apiKey, (models - used).take(1)) { listen(it, wavBytes, apiKey, withTimestamps) }
+        } catch (e: ApiException) {
+            first
+        }
+    }
+
+    private fun listen(
+        model: String,
+        wavBytes: ByteArray,
+        apiKey: String,
+        withTimestamps: Boolean
+    ): Transcript {
         val audioPart = JSONObject().put(
             "inlineData",
             JSONObject()
                 .put("mimeType", "audio/wav")
                 .put("data", Base64.getEncoder().encodeToString(wavBytes))
         )
-        if (model.contains("transcribe")) {
+        return if (model.contains("transcribe")) {
             val config = JSONObject().put(
                 "audioTranscriptionConfig",
                 JSONObject().put("wordTimestamp", withTimestamps)
