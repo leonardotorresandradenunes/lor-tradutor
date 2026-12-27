@@ -6,153 +6,114 @@ import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
 import java.io.ByteArrayOutputStream
+import java.nio.ByteBuffer
 import java.nio.ByteOrder
+
+class ExtractedAudio(val pcm: ByteArray, val wasCut: Boolean)
 
 object MediaFileAudioExtractor {
 
-    private const val TARGET_SAMPLE_RATE = 16000
+    const val MAX_MINUTES = 20
     private const val TIMEOUT_US = 10_000L
 
-    /**
-     * Extracts and decodes the first audio track from an audio or video [Uri]
-     * into 16 kHz MONO 16-bit PCM bytes.
-     */
-    fun extractPcm16kMono(context: Context, uri: Uri, maxDurationSeconds: Int = 90): ByteArray {
+    /** Decodifica a primeira faixa de áudio para PCM 16 kHz mono, convertendo aos poucos. */
+    fun extractPcm16kMono(context: Context, uri: Uri): ExtractedAudio {
+        val maxUs = MAX_MINUTES * 60_000_000L
         val extractor = MediaExtractor()
-        extractor.setDataSource(context, uri, null)
-
-        var audioTrackIndex = -1
-        var inputFormat: MediaFormat? = null
-        for (i in 0 until extractor.trackCount) {
-            val format = extractor.getTrackFormat(i)
-            val mime = format.getString(MediaFormat.KEY_MIME) ?: continue
-            if (mime.startsWith("audio/")) {
-                audioTrackIndex = i
-                inputFormat = format
-                break
-            }
-        }
-
-        if (audioTrackIndex < 0 || inputFormat == null) {
-            extractor.release()
-            throw IllegalArgumentException("NO_AUDIO_TRACK")
-        }
-
-        extractor.selectTrack(audioTrackIndex)
-        val mime = inputFormat.getString(MediaFormat.KEY_MIME)!!
-        var sourceSampleRate = inputFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-        var sourceChannels = inputFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-
-        val codec = MediaCodec.createDecoderByType(mime)
-        codec.configure(inputFormat, null, null, 0)
-        codec.start()
-
-        val rawPcmOut = ByteArrayOutputStream()
-        val bufferInfo = MediaCodec.BufferInfo()
-        var inputDone = false
-        var outputDone = false
-        val maxUs = maxDurationSeconds * 1_000_000L
-
+        var codec: MediaCodec? = null
         try {
-            while (!outputDone) {
+            extractor.setDataSource(context, uri, null)
+            val track = (0 until extractor.trackCount).firstOrNull {
+                extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+            } ?: throw IllegalArgumentException("NO_AUDIO_TRACK")
+            extractor.selectTrack(track)
+            val format = extractor.getTrackFormat(track)
+
+            val decoder = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
+            codec = decoder
+            decoder.configure(format, null, null, 0)
+            decoder.start()
+
+            var converter = MonoResampler(
+                format.getInteger(MediaFormat.KEY_SAMPLE_RATE),
+                format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+            )
+            val out = ByteArrayOutputStream()
+            val info = MediaCodec.BufferInfo()
+            var inputDone = false
+            var wasCut = false
+
+            while (true) {
                 if (!inputDone) {
-                    val inIdx = codec.dequeueInputBuffer(TIMEOUT_US)
-                    if (inIdx >= 0) {
-                        val inBuf = codec.getInputBuffer(inIdx)!!
-                        val sampleSize = extractor.readSampleData(inBuf, 0)
-                        val sampleTime = extractor.sampleTime
-                        if (sampleSize < 0 || sampleTime > maxUs) {
-                            codec.queueInputBuffer(
-                                inIdx, 0, 0, 0L,
-                                MediaCodec.BUFFER_FLAG_END_OF_STREAM
-                            )
+                    val index = decoder.dequeueInputBuffer(TIMEOUT_US)
+                    if (index >= 0) {
+                        val size = extractor.readSampleData(decoder.getInputBuffer(index)!!, 0)
+                        val time = extractor.sampleTime
+                        if (size < 0 || time > maxUs) {
+                            wasCut = size >= 0
+                            decoder.queueInputBuffer(index, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                             inputDone = true
                         } else {
-                            codec.queueInputBuffer(inIdx, 0, sampleSize, sampleTime, 0)
+                            decoder.queueInputBuffer(index, 0, size, time, 0)
                             extractor.advance()
                         }
                     }
                 }
 
-                val outIdx = codec.dequeueOutputBuffer(bufferInfo, TIMEOUT_US)
-                when {
-                    outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                        val outFormat = codec.outputFormat
-                        if (outFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
-                            sourceSampleRate = outFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-                        }
-                        if (outFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
-                            sourceChannels = outFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-                        }
+                val index = decoder.dequeueOutputBuffer(info, TIMEOUT_US)
+                if (index == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                    val f = decoder.outputFormat
+                    converter = MonoResampler(
+                        f.getInteger(MediaFormat.KEY_SAMPLE_RATE),
+                        f.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                    )
+                } else if (index >= 0) {
+                    val buffer = decoder.getOutputBuffer(index)
+                    if (buffer != null && info.size > 0) {
+                        buffer.position(info.offset)
+                        buffer.limit(info.offset + info.size)
+                        out.write(converter.convert(buffer))
                     }
-                    outIdx >= 0 -> {
-                        val outBuf = codec.getOutputBuffer(outIdx)
-                        if (outBuf != null && bufferInfo.size > 0) {
-                            val chunk = ByteArray(bufferInfo.size)
-                            outBuf.position(bufferInfo.offset)
-                            outBuf.get(chunk)
-                            rawPcmOut.write(chunk)
-                        }
-                        codec.releaseOutputBuffer(outIdx, false)
-                        if ((bufferInfo.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
-                            outputDone = true
-                        }
-                    }
+                    decoder.releaseOutputBuffer(index, false)
+                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) break
                 }
             }
+            return ExtractedAudio(out.toByteArray(), wasCut)
         } finally {
-            codec.stop()
-            codec.release()
+            runCatching { codec?.stop() }
+            codec?.release()
             extractor.release()
         }
-
-        return convertTo16kMono(rawPcmOut.toByteArray(), sourceSampleRate, sourceChannels)
     }
+}
 
-    private fun convertTo16kMono(
-        pcmBytes: ByteArray,
-        sourceSampleRate: Int,
-        sourceChannels: Int
-    ): ByteArray {
-        val shortBuffer = java.nio.ByteBuffer.wrap(pcmBytes)
-            .order(ByteOrder.LITTLE_ENDIAN)
-            .asShortBuffer()
-        val totalSamples = shortBuffer.remaining()
-        val frameCount = totalSamples / sourceChannels.coerceAtLeast(1)
-        if (frameCount == 0) return ByteArray(0)
+/** Mistura os canais e converte para 16 kHz bloco a bloco, sem guardar o áudio original. */
+class MonoResampler(sourceRate: Int, private val channels: Int) {
 
-        // Downmix to mono
-        val mono = ShortArray(frameCount)
-        for (i in 0 until frameCount) {
+    private val step = sourceRate.toDouble() / PcmAudio.SAMPLE_RATE
+    private var position = 0.0
+    private var last = 0.0
+
+    fun convert(input: ByteBuffer): ByteArray {
+        val samples = input.order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
+        val frames = samples.remaining() / channels
+        // mono[0] é a última amostra do bloco anterior, para a emenda não estalar.
+        val mono = DoubleArray(frames + 1)
+        mono[0] = last
+        for (i in 0 until frames) {
             var sum = 0
-            for (ch in 0 until sourceChannels) {
-                sum += shortBuffer.get(i * sourceChannels + ch).toInt()
-            }
-            mono[i] = (sum / sourceChannels).toShort()
+            for (c in 0 until channels) sum += samples.get(i * channels + c)
+            mono[i + 1] = sum.toDouble() / channels
         }
-
-        if (sourceSampleRate == TARGET_SAMPLE_RATE) {
-            val out = ByteArray(mono.size * 2)
-            java.nio.ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(mono)
-            return out
+        val out = ByteBuffer.allocate(((frames / step).toInt() + 2) * 2).order(ByteOrder.LITTLE_ENDIAN)
+        while (position < frames) {
+            val i = position.toInt()
+            val value = mono[i] + (mono[i + 1] - mono[i]) * (position - i)
+            out.putShort(value.toInt().coerceIn(-32768, 32767).toShort())
+            position += step
         }
-
-        // Linear resampling to 16000 Hz
-        val ratio = sourceSampleRate.toDouble() / TARGET_SAMPLE_RATE.toDouble()
-        val outFrames = (frameCount / ratio).toInt().coerceAtLeast(1)
-        val resampled = ShortArray(outFrames)
-        for (i in 0 until outFrames) {
-            val srcPos = i * ratio
-            val idx0 = srcPos.toInt().coerceIn(0, frameCount - 1)
-            val idx1 = (idx0 + 1).coerceIn(0, frameCount - 1)
-            val frac = srcPos - idx0
-            val s0 = mono[idx0].toDouble()
-            val s1 = mono[idx1].toDouble()
-            resampled[i] = (s0 + (s1 - s0) * frac).toInt().coerceIn(-32768, 32767).toShort()
-        }
-
-        val out = ByteArray(resampled.size * 2)
-        java.nio.ByteBuffer.wrap(out).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(resampled)
-        return out
+        position -= frames
+        last = mono[frames]
+        return out.array().copyOf(out.position())
     }
 }

@@ -1,49 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">LOR Tradutor</string>
-    <string name="subtitle">Real-time audio, video &amp; text translator</string>
 
-    <string name="section_bubble_title">Floating Translator Bubble</string>
-    <string name="section_bubble_desc">Captures internal media audio from WhatsApp, Telegram, YouTube, Reels and more, translating to text and voice on your speaker or headphones.</string>
-    <string name="btn_start_bubble">Start Floating Bubble</string>
-    <string name="btn_stop_service">Stop Service</string>
     <string name="btn_change_mascot">Change</string>
     <string name="title_choose_mascot">Choose Virtual Pet</string>
 
-    <string name="section_file_title">Translate Audio / Video File</string>
-    <string name="section_file_desc">Select an audio or video file (or share directly from WhatsApp/Telegram) to transcribe, translate and play the translated voice.</string>
-    <string name="btn_pick_file">Pick Audio or Video</string>
-    <string name="processing_file">Processing file…</string>
 
-    <string name="section_text_title">Translate Text (Text + Voice)</string>
-    <string name="hint_text_input">Type or paste text to translate and speak…</string>
-    <string name="btn_translate_text">Translate &amp; Speak</string>
 
-    <string name="btn_settings">Settings</string>
     <string name="label_original">Original</string>
     <string name="label_translated">Translated</string>
 
-    <string name="settings_title">Translator Settings</string>
-    <string name="settings_mascot">Virtual Pet (Mascot)</string>
-    <string name="settings_google_account">Google Account</string>
-    <string name="settings_google_not_signed_in">Not connected</string>
-    <string name="settings_google_signed_in">Connected: %1$s</string>
-    <string name="btn_google_sign_in">Sign in with Google</string>
-    <string name="btn_google_sign_out">Disconnect</string>
-    <string name="msg_google_sign_in_ok">Google account connected: %1$s</string>
-    <string name="msg_google_sign_in_fail">Google Sign-In failed: %1$s</string>
-    <string name="settings_provider">AI / Speech-to-Text Provider</string>
-    <string name="settings_api_key">API Key / Token (Groq, Gemini or OpenAI)</string>
-    <string name="settings_api_key_hint">Paste your API key or token here</string>
-    <string name="settings_endpoint">Custom STT Endpoint URL</string>
-    <string name="settings_model">STT Model</string>
-    <string name="settings_target_lang">Target Language (blank = device default)</string>
-    <string name="settings_output_mode">Output Mode</string>
-    <string name="output_both">Text + Voice (Simultaneous)</string>
-    <string name="output_audio">Voice Only (TTS)</string>
-    <string name="output_text">Text Only (Subtitle)</string>
-    <string name="settings_speech_rate">Voice Speed: %1$.2fx</string>
-    <string name="btn_save">Save</string>
     <string name="btn_cancel">Cancel</string>
 
     <string name="notif_channel_name">LOR Tradutor Service</string>
@@ -52,7 +18,6 @@
 
     <string name="msg_overlay_needed">Allow "Display over other apps" permission and try again.</string>
     <string name="msg_audio_perm_needed">Microphone permission is required for internal audio capture.</string>
-    <string name="msg_missing_api_key">Configure your Groq/OpenAI API key in Settings first.</string>
     <string name="msg_service_stopped">Translator service stopped.</string>
     <string name="msg_no_audio_track">No audio track found in the selected file.</string>
     <string name="menu_capture_screen">Translate Screen (Print)</string>
@@ -61,19 +26,90 @@
     <string name="menu_toggle_audio_mic">Mode: Live Mic (Click to Internal)</string>
     <string name="menu_mascot_talk">Talk to Mascot</string>
     <string name="menu_change_mascot">Change Avatar</string>
-    <string name="menu_open_settings">Quick AI / Key Setup</string>
     <string name="menu_close_bubble">Close Bubble</string>
-    <string name="msg_internal_needs_key">Internal audio needs a free Groq or Gemini key in ⚙️ Quick Setup, or switch to Live Mic mode.</string>
     <string name="msg_screen_no_text">No readable text found on screen.</string>
     <string name="msg_copied">Translation copied!</string>
-    <string name="msg_file_needs_ai_key">File transcription requires Groq or Gemini API Key in Settings. Live bubble works free with Google!</string>
     <string name="btn_check_update">Check for Updates</string>
     <string name="update_available_title">Update Available (%1$s)</string>
     <string name="update_download_install">Download &amp; Install</string>
     <string name="update_downloading">Downloading update…</string>
     <string name="update_install_perm">Allow "Install unknown apps" for LOR Tradutor and tap Update again.</string>
     <string name="update_up_to_date">You are on the latest version (%1$s).</string>
-    <string name="msg_mic_mode_hint">Listening via microphone (raise volume or set Groq/Gemini key for internal audio)</string>
-    <string name="msg_internal_mode_hint">Listening to internal media audio…</string>
     <string name="msg_error_prefix">Error: %1$s</string>
+
+    <string name="subtitle">Audio, video and text in your language</string>
+    <string name="status_connected">Your Google AI is connected</string>
+    <string name="status_connected_other">Your AI is connected (%1$s)</string>
+    <string name="status_disconnected">Connect your Google account to translate audio and video</string>
+    <string name="btn_connect">Connect</string>
+    <string name="section_live_title">Live translation</string>
+    <string name="section_live_desc">The bubble listens to what is playing on your phone, then shows and speaks the translation.</string>
+    <string name="btn_start_bubble">Start bubble</string>
+    <string name="btn_stop_service">Stop</string>
+    <string name="source_internal">Phone sound</string>
+    <string name="source_mic">Microphone</string>
+    <string name="target_language">Translate to</string>
+    <string name="target_device">Device language (%1$s)</string>
+    <string name="section_file_title">Audio or video</string>
+    <string name="section_file_desc">In WhatsApp, hold the audio and tap Share → LOR Tradutor. Videos open with translated subtitles and voice.</string>
+    <string name="btn_pick_file">Choose file</string>
+    <string name="processing_file">Listening and translating… %1$d%%</string>
+    <string name="section_text_title">Text</string>
+    <string name="hint_text_input">Type or paste text</string>
+    <string name="btn_translate_text">Translate</string>
+    <string name="btn_listen">Listen</string>
+    <string name="btn_copy">Copy</string>
+    <string name="btn_share">Share</string>
+    <string name="btn_close">Close</string>
+    <string name="settings_ai">Your Google AI</string>
+    <string name="settings_ai_desc">Everyone uses their own account. The AI listens and speaks; Google Translate does the translating.</string>
+    <string name="account_none">1. Choose your Google account</string>
+    <string name="account_linked">Account: %1$s</string>
+    <string name="btn_choose_account">Choose</string>
+    <string name="btn_change_account">Change</string>
+    <string name="key_none">2. Create your free key and copy it. The app connects when you come back.</string>
+    <string name="key_saved">Key saved (ending in %1$s)</string>
+    <string name="btn_get_key">Create or copy my key</string>
+    <string name="hint_key">Or paste the key here</string>
+    <string name="btn_test_key">Test and save</string>
+    <string name="key_testing">Testing the key…</string>
+    <string name="key_ok">Key tested and saved.</string>
+    <string name="key_saved_untested">Key saved (%1$s).</string>
+    <string name="key_kept">The key was not changed.</string>
+    <string name="btn_remove_key">Remove key</string>
+    <string name="confirm_remove_key">Remove the key from this device?</string>
+    <string name="settings_gemini_model">Gemini version for listening</string>
+    <string name="model_auto">Automatic (recommended)</string>
+    <string name="settings_translation">Translation</string>
+    <string name="settings_output_mode">Show translation as</string>
+    <string name="output_both">Text and voice</string>
+    <string name="output_audio">Voice only</string>
+    <string name="output_text">Text only</string>
+    <string name="settings_voice">Voice</string>
+    <string name="settings_natural_voice">Natural AI voice</string>
+    <string name="settings_natural_voice_desc">If the free limit runs out, the app uses the device voice.</string>
+    <string name="settings_voice_name">Speaker</string>
+    <string name="voice_mascot">Mascot voice (%1$s)</string>
+    <string name="settings_speech_rate">Speed: %1$.2fx</string>
+    <string name="voice_sample">Hi! This is how I will speak your translations.</string>
+    <string name="settings_custom">Use my own server (OpenAI-compatible)</string>
+    <string name="settings_endpoint">Server address</string>
+    <string name="settings_model">Model</string>
+    <string name="menu_open_settings">Settings</string>
+    <string name="msg_need_key">Connect your Google account to translate audio and video.</string>
+    <string name="msg_internal_needs_key">To hear phone sound, connect your Google account in Settings.</string>
+    <string name="msg_mic_mode_hint">Listening through the microphone…</string>
+    <string name="msg_internal_mode_hint">Ready! Play the audio or video.</string>
+    <string name="msg_app_blocks_audio">Sound is playing, but that app does not share its audio. Use the microphone with the volume up, or share the audio with LOR Tradutor.</string>
+    <string name="btn_use_mic">Use microphone</string>
+    <string name="msg_mic_failed">Could not open the microphone. Close other apps that are recording and try again.</string>
+    <string name="msg_capture_ended">Android ended the capture. Open LOR Tradutor and tap Start bubble again.</string>
+    <string name="msg_no_speech">No speech found in this file.</string>
+    <string name="msg_file_cut">This file is long: the first %1$d minutes were translated.</string>
+    <string name="video_voice">Translated voice</string>
+    <string name="video_original">Original text</string>
+    <string name="err_missing_key">Connect your Google account in Settings.</string>
+    <string name="err_invalid_key">The service refused the key. Check it in Settings. (%1$s)</string>
+    <string name="err_quota">Usage limit reached. Wait a minute and try again.</string>
+    <string name="err_network">Could not reach the service. Check your internet.</string>
 </resources>

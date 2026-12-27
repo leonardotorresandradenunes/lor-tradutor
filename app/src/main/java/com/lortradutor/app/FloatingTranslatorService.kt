@@ -22,22 +22,23 @@ import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
 import android.media.AudioAttributes
 import android.media.AudioFormat
+import android.media.AudioManager
 import android.media.AudioPlaybackCaptureConfiguration
 import android.media.AudioRecord
 import android.media.ImageReader
+import android.media.MediaRecorder
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.Process
+import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
-import android.speech.tts.TextToSpeech
-import android.speech.tts.UtteranceProgressListener
 import android.text.Editable
 import android.text.TextWatcher
 import android.util.Log
@@ -57,25 +58,25 @@ import android.widget.ScrollView
 import android.widget.TextView
 import android.widget.Toast
 import androidx.core.app.NotificationCompat
+import java.util.Locale
+import kotlin.math.abs
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
-import java.util.Locale
-import kotlin.math.abs
 
-class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
+class FloatingTranslatorService : Service() {
 
     companion object {
-        const val STT_API_KEY = "SUA_CHAVE_API_AQUI"
-
         const val EXTRA_RESULT_CODE = "extra_result_code"
         const val EXTRA_RESULT_DATA = "extra_result_data"
         const val ACTION_REFRESH_MASCOT = "com.lortradutor.app.ACTION_REFRESH_MASCOT"
@@ -88,9 +89,9 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
         private const val CHANNEL_ID = "lor_tradutor_channel"
         private const val NOTIFICATION_ID = 1001
 
-        private const val SAMPLE_RATE = 16000
-        private const val CHUNK_DURATION_MS = 3500
-        private const val VAD_THRESHOLD = 40.0
+        private const val MIC_MIN_LEVEL = 150.0
+        private const val INTERNAL_MIN_LEVEL = 40.0
+        private const val MUTE_WARNING_MS = 5000L
     }
 
     private lateinit var prefs: PrefsManager
@@ -110,8 +111,9 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
     private var mediaProjection: MediaProjection? = null
     private var audioRecord: AudioRecord? = null
     private var speechRecognizer: SpeechRecognizer? = null
-    private var tts: TextToSpeech? = null
-    private var ttsReady = false
+    private lateinit var synthesizer: VoiceSynthesizer
+    private lateinit var voice: VoiceQueue
+    private var screenDisplay: VirtualDisplay? = null
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
@@ -123,7 +125,10 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
         isRunning = true
         prefs = PrefsManager(this)
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
-        tts = TextToSpeech(this, this)
+        synthesizer = VoiceSynthesizer(this, prefs)
+        voice = VoiceQueue(serviceScope, synthesizer, prefs) { speaking ->
+            if (speaking) startTalkingAnimation() else stopTalkingAnimation()
+        }
         createNotificationChannel()
     }
 
@@ -149,15 +154,7 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
             return START_NOT_STICKY
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                buildNotification(),
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-            )
-        } else {
-            startForeground(NOTIFICATION_ID, buildNotification())
-        }
+        startAsForeground()
 
         if (!::bubbleView.isInitialized) {
             setupFloatingBubble()
@@ -169,43 +166,36 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
             mediaProjection = projectionManager.getMediaProjection(resultCode, resultData)
             mediaProjection?.registerCallback(object : MediaProjection.Callback() {
                 override fun onStop() {
-                    stopTranslationLoop()
+                    // O Android encerra a captura ao bloquear a tela ou ao tocar em "Parar".
+                    mediaProjection = null
+                    releaseScreenDisplay()
+                    if (isTranslating && !prefs.liveMicMode) {
+                        stopTranslationLoopKeepSubtitle()
+                        showStatus(getString(R.string.msg_capture_ended))
+                    }
                 }
-            }, null)
+            }, mainHandler)
         }
 
         return START_NOT_STICKY
     }
 
-    override fun onInit(status: Int) {
-        if (status == TextToSpeech.SUCCESS) {
-            val targetLocale = prefs.resolvedTtsLocale()
-            tts?.language = targetLocale
-            applyBestNaturalVoice(targetLocale)
-            tts?.setSpeechRate(prefs.speechRate)
-            tts?.setPitch(prefs.mascot.defaultPitch())
-            tts?.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build()
-            )
-            tts?.setOnUtteranceProgressListener(object : UtteranceProgressListener() {
-                override fun onStart(utteranceId: String?) {
-                    mainHandler.post { startTalkingAnimation() }
-                }
-
-                override fun onDone(utteranceId: String?) {
-                    mainHandler.post { stopTalkingAnimation() }
-                }
-
-                @Deprecated("Deprecated in Java")
-                override fun onError(utteranceId: String?) {
-                    mainHandler.post { stopTalkingAnimation() }
-                }
-            })
-            ttsReady = true
+    private fun startAsForeground() {
+        val projection = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            // Sem o tipo "microphone" o Android entrega silêncio no modo microfone.
+            try {
+                startForeground(
+                    NOTIFICATION_ID,
+                    buildNotification(),
+                    projection or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
+                )
+                return
+            } catch (e: SecurityException) {
+                Log.w(TAG, "Microphone foreground type refused", e)
+            }
         }
+        startForeground(NOTIFICATION_ID, buildNotification(), projection)
     }
 
     @SuppressLint("ClickableViewAccessibility")
@@ -392,7 +382,7 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
             showOverlayAvatarPicker()
         }
         addMenuItem("⚙️ " + getString(R.string.menu_open_settings)) {
-            showOverlayQuickSettings()
+            openSettings()
         }
         addMenuItem("❌ " + getString(R.string.menu_close_bubble), isDanger = true) {
             stopSelf()
@@ -535,23 +525,6 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
         }
         root.addView(editText, LinearLayout.LayoutParams((280 * density).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT))
 
-        val btnGetKey = TextView(this).apply {
-            text = "🔑 Obter Chave Grátis (Google Gemini)"
-            textSize = 12f
-            setTextColor(Color.parseColor("#34D399"))
-            setPadding(0, (4 * density).toInt(), 0, (8 * density).toInt())
-            setOnClickListener {
-                runCatching {
-                    startActivity(
-                        Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey")).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                    )
-                }
-            }
-        }
-        root.addView(btnGetKey)
-
         val btnRow = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.END
@@ -577,11 +550,13 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
                 hideOverlayPanel()
                 if (input.isNotEmpty()) {
                     serviceScope.launch(Dispatchers.IO) {
-                        runCatching {
-                            val translated = TranslationEngine.translateText(input, prefs.resolvedTargetLang())
+                        try {
+                            val translated = TranslationEngine.translate(input, prefs.resolvedTargetLang())
                             withContext(Dispatchers.Main) {
-                                deliverTranslation(input, translated)
+                                deliverTranslation(input, translated.text)
                             }
+                        } catch (e: ApiException) {
+                            withContext(Dispatchers.Main) { showStatus(e.userMessage(this@FloatingTranslatorService)) }
                         }
                     }
                 }
@@ -615,116 +590,11 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
         overlayPanelView = root
     }
 
-    private fun showOverlayQuickSettings() {
+    private fun openSettings() {
         hideOverlayPanel()
-        val density = resources.displayMetrics.density
-        val pad = (14 * density).toInt()
-
-        val root = LinearLayout(this).apply {
-            orientation = LinearLayout.VERTICAL
-            setPadding(pad, pad, pad, pad)
-            background = createOverlayCardDrawable()
-            elevation = 16f
-        }
-
-        val title = TextView(this).apply {
-            text = "⚙️ " + getString(R.string.menu_open_settings)
-            textSize = 14f
-            setTextColor(Color.WHITE)
-            setTypeface(typeface, android.graphics.Typeface.BOLD)
-        }
-        root.addView(title)
-
-        val providerText = TextView(this).apply {
-            text = "Provedor atual: ${prefs.provider.label} (toque para alternar)"
-            textSize = 12f
-            setTextColor(Color.parseColor("#93C5FD"))
-            setPadding(0, (8 * density).toInt(), 0, (6 * density).toInt())
-            setOnClickListener {
-                val list = listOf(SttProvider.GROQ, SttProvider.GEMINI, SttProvider.OPENAI)
-                val next = list[(list.indexOf(prefs.provider) + 1) % list.size]
-                prefs.provider = next
-                prefs.endpoint = next.defaultEndpoint
-                prefs.model = next.defaultModel
-                text = "Provedor atual: ${next.label} (toque para alternar)"
-            }
-        }
-        root.addView(providerText)
-
-        val etKey = EditText(this).apply {
-            hint = getString(R.string.settings_api_key_hint)
-            setHintTextColor(Color.parseColor("#88FFFFFF"))
-            setTextColor(Color.WHITE)
-            setText(prefs.apiKey)
-            textSize = 13f
-            addTextChangedListener(object : TextWatcher {
-                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) {}
-                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) {
-                    livingMascot.setLookingDown(true)
-                }
-                override fun afterTextChanged(s: Editable?) {}
-            })
-        }
-        root.addView(etKey, LinearLayout.LayoutParams((280 * density).toInt(), LinearLayout.LayoutParams.WRAP_CONTENT))
-
-        val btnGetKey = TextView(this).apply {
-            text = "🔑 Obter Chave Grátis (Google Gemini)"
-            textSize = 12f
-            setTextColor(Color.parseColor("#34D399"))
-            setPadding(0, (4 * density).toInt(), 0, (8 * density).toInt())
-            setOnClickListener {
-                runCatching {
-                    startActivity(
-                        Intent(Intent.ACTION_VIEW, Uri.parse("https://aistudio.google.com/apikey")).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                    )
-                }
-            }
-        }
-        root.addView(btnGetKey)
-
-        val btnRow = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.END
-            setPadding(0, (8 * density).toInt(), 0, 0)
-        }
-        val btnSave = Button(this).apply {
-            text = getString(R.string.btn_save)
-            setOnClickListener {
-                prefs.autoConfigureFromApiKey(etKey.text?.toString().orEmpty())
-                livingMascot.setLookingDown(false)
-                hideOverlayPanel()
-                Toast.makeText(
-                    this@FloatingTranslatorService,
-                    "Salvo! (${prefs.provider.label})",
-                    Toast.LENGTH_SHORT
-                ).show()
-            }
-        }
-        val btnClose = Button(this).apply {
-            text = "✖"
-            setOnClickListener {
-                livingMascot.setLookingDown(false)
-                hideOverlayPanel()
-            }
-        }
-        btnRow.addView(btnSave)
-        btnRow.addView(btnClose)
-        root.addView(btnRow)
-
-        val params = WindowManager.LayoutParams(
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.WRAP_CONTENT,
-            WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL,
-            PixelFormat.TRANSLUCENT
-        ).apply {
-            gravity = Gravity.CENTER
-            softInputMode = WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE
-        }
-        windowManager.addView(root, params)
-        overlayPanelView = root
+        startActivity(
+            Intent(this, SettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
     }
 
     private fun hideOverlayPanel() {
@@ -735,7 +605,7 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
     private fun captureAndTranslateScreen() {
         val projection = mediaProjection
         if (projection == null) {
-            showOrUpdateSubtitle(prefs.mascot.label, "Captura de tela não autorizada.")
+            showStatus(getString(R.string.msg_capture_ended))
             return
         }
 
@@ -765,11 +635,11 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
                 }
                 val clipped = extracted.take(1500)
                 val translated = withContext(Dispatchers.IO) {
-                    TranslationEngine.translateText(clipped, prefs.resolvedTargetLang())
+                    TranslationEngine.translate(clipped, prefs.resolvedTargetLang()).text
                 }
                 deliverTranslation(clipped, translated)
             } catch (e: Exception) {
-                showOrUpdateSubtitle(prefs.mascot.label, getString(R.string.msg_error_prefix, e.message ?: "OCR"))
+                showStatus(e.userMessage(this@FloatingTranslatorService))
             }
         }
     }
@@ -781,19 +651,25 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
         val density = metrics.densityDpi
 
         val imageReader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
-        var virtualDisplay: VirtualDisplay? = null
         return try {
-            virtualDisplay = projection.createVirtualDisplay(
-                "lor_screen_capture",
-                width,
-                height,
-                density,
-                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-                imageReader.surface,
-                null,
-                null
-            )
-            Thread.sleep(160)
+            // Android 14+ só permite criar um display por autorização, então reaproveitamos.
+            val display = screenDisplay
+            if (display == null) {
+                screenDisplay = projection.createVirtualDisplay(
+                    "lor_screen_capture",
+                    width,
+                    height,
+                    density,
+                    DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                    imageReader.surface,
+                    null,
+                    null
+                )
+            } else {
+                display.resize(width, height, density)
+                display.surface = imageReader.surface
+            }
+            Thread.sleep(300)
             val image = imageReader.acquireLatestImage() ?: return null
             image.use { img ->
                 val plane = img.planes[0]
@@ -813,7 +689,7 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
             Log.e(TAG, "Screen capture failed", e)
             null
         } finally {
-            runCatching { virtualDisplay?.release() }
+            runCatching { screenDisplay?.surface = null }
             runCatching { imageReader.close() }
         }
     }
@@ -864,16 +740,10 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
         val mascot = prefs.mascot
         val greeting = mascot.greeting()
         showOrUpdateSubtitle(mascot.label, greeting)
-        if (ttsReady) {
-            tts?.language = prefs.resolvedTtsLocale()
-            tts?.setSpeechRate(prefs.speechRate)
-            tts?.speak(greeting, TextToSpeech.QUEUE_FLUSH, null, "mascot_greeting_${System.nanoTime()}")
-        }
+        voice.say(greeting)
     }
 
     private fun showOrUpdateSubtitle(original: String, translated: String) {
-        if (prefs.outputMode == OutputMode.AUDIO_ONLY) return
-
         if (subtitleView == null) {
             val view = LayoutInflater.from(this).inflate(R.layout.floating_subtitle, null)
             tvSubOriginal = view.findViewById(R.id.tvSubOriginal)
@@ -904,6 +774,25 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
 
         tvSubOriginal?.text = original
         tvSubTranslated?.text = translated
+        subtitleView?.findViewById<View>(R.id.btnSubUseMic)?.visibility = View.GONE
+    }
+
+    /** Aviso do próprio app. Aparece até no modo "somente voz", senão a pessoa fica sem saber. */
+    private fun showStatus(message: String, offerMic: Boolean = false) {
+        showOrUpdateSubtitle(prefs.mascot.label, message)
+        if (offerMic) subtitleView?.findViewById<View>(R.id.btnSubUseMic)?.apply {
+            visibility = View.VISIBLE
+            setOnClickListener {
+                prefs.liveMicMode = true
+                stopTranslationLoop()
+                startTranslationLoop()
+            }
+        }
+    }
+
+    private fun releaseScreenDisplay() {
+        runCatching { screenDisplay?.release() }
+        screenDisplay = null
     }
 
     private fun hideSubtitle() {
@@ -922,7 +811,6 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
         }
     }
 
-    @SuppressLint("MissingPermission")
     private fun startTranslationLoop() {
         isTranslating = true
         val activeColor = Color.parseColor("#1B8E4E")
@@ -930,89 +818,132 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
         statusBadge.text = "ON"
         statusBadge.background = createPillDrawable(activeColor)
 
-        if (prefs.liveMicMode) {
-            showOrUpdateSubtitle(prefs.mascot.label, getString(R.string.msg_mic_mode_hint))
-            startGoogleDeviceSpeechLoop()
+        val useMic = prefs.liveMicMode
+        if (!prefs.hasApiKey) {
+            if (useMic) {
+                showStatus(getString(R.string.msg_mic_mode_hint))
+                startGoogleDeviceSpeechLoop()
+            } else {
+                stopTranslationLoopKeepSubtitle()
+                showStatus(getString(R.string.msg_internal_needs_key))
+            }
             return
         }
 
-        // Modo padrão: Áudio Interno do Celular / Apps (NÃO usa microfone!)
-        val hasCloudKey = !prefs.shouldUseDeviceGoogleSpeech(STT_API_KEY)
-        if (!hasCloudKey) {
-            showOrUpdateSubtitle(prefs.mascot.label, getString(R.string.msg_internal_needs_key))
+        val recorder = try {
+            if (useMic) createMicRecorder() else createInternalRecorder()
+        } catch (e: Exception) {
+            Log.e(TAG, "Could not open audio source", e)
+            null
+        }
+        recorder?.runCatching { startRecording() }
+        if (recorder?.recordingState != AudioRecord.RECORDSTATE_RECORDING) {
+            recorder?.release()
             stopTranslationLoopKeepSubtitle()
+            showStatus(getString(if (useMic) R.string.msg_mic_failed else R.string.msg_capture_ended))
             return
         }
 
-        val projection = mediaProjection
-        if (projection == null) {
-            showOrUpdateSubtitle(prefs.mascot.label, "MediaProjection indisponível.")
-            stopTranslationLoopKeepSubtitle()
-            return
-        }
+        audioRecord = recorder
+        showStatus(getString(if (useMic) R.string.msg_mic_mode_hint else R.string.msg_internal_mode_hint))
+        captureJob = serviceScope.launch(Dispatchers.IO) { captureLoop(recorder, useMic) }
+    }
 
-        showOrUpdateSubtitle(prefs.mascot.label, getString(R.string.msg_internal_mode_hint))
-
+    @SuppressLint("MissingPermission")
+    private fun createInternalRecorder(): AudioRecord? {
+        val projection = mediaProjection ?: return null
         val config = AudioPlaybackCaptureConfiguration.Builder(projection)
             .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
             .addMatchingUsage(AudioAttributes.USAGE_GAME)
             .addMatchingUsage(AudioAttributes.USAGE_UNKNOWN)
+            // Não escuta a nossa própria voz, para não traduzir a tradução.
+            .excludeUid(Process.myUid())
             .build()
-
-        val audioFormat = AudioFormat.Builder()
-            .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
-            .setSampleRate(SAMPLE_RATE)
-            .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
-            .build()
-
-        val minBuffer = AudioRecord.getMinBufferSize(
-            SAMPLE_RATE,
-            AudioFormat.CHANNEL_IN_MONO,
-            AudioFormat.ENCODING_PCM_16BIT
-        )
-        val bufferSize = maxOf(minBuffer * 2, SAMPLE_RATE * 2)
-
-        val recorder = AudioRecord.Builder()
-            .setAudioFormat(audioFormat)
-            .setBufferSizeInBytes(bufferSize)
+        return AudioRecord.Builder()
+            .setAudioFormat(captureFormat())
+            .setBufferSizeInBytes(captureBufferSize())
             .setAudioPlaybackCaptureConfig(config)
             .build()
+    }
 
-        audioRecord = recorder
-        recorder.startRecording()
+    @SuppressLint("MissingPermission")
+    private fun createMicRecorder(): AudioRecord = AudioRecord.Builder()
+        .setAudioSource(MediaRecorder.AudioSource.VOICE_RECOGNITION)
+        .setAudioFormat(captureFormat())
+        .setBufferSizeInBytes(captureBufferSize())
+        .build()
 
-        val targetBytesPerChunk = (SAMPLE_RATE * 2 * CHUNK_DURATION_MS) / 1000
+    private fun captureFormat(): AudioFormat = AudioFormat.Builder()
+        .setEncoding(AudioFormat.ENCODING_PCM_16BIT)
+        .setSampleRate(PcmAudio.SAMPLE_RATE)
+        .setChannelMask(AudioFormat.CHANNEL_IN_MONO)
+        .build()
 
-        captureJob = serviceScope.launch(Dispatchers.IO) {
-            val readBuf = ByteArray(4096)
-            val chunkBuffer = ByteArray(targetBytesPerChunk)
-            var filled = 0
+    private fun captureBufferSize(): Int = maxOf(
+        PcmAudio.SAMPLE_RATE * 2,
+        2 * AudioRecord.getMinBufferSize(
+            PcmAudio.SAMPLE_RATE, AudioFormat.CHANNEL_IN_MONO, AudioFormat.ENCODING_PCM_16BIT
+        )
+    )
 
-            while (isActive && isTranslating) {
-                val read = recorder.read(readBuf, 0, readBuf.size)
-                if (read > 0) {
-                    val toCopy = minOf(read, targetBytesPerChunk - filled)
-                    System.arraycopy(readBuf, 0, chunkBuffer, filled, toCopy)
-                    filled += toCopy
+    private suspend fun captureLoop(recorder: AudioRecord, useMic: Boolean) = coroutineScope {
+        val audioManager = getSystemService(AudioManager::class.java)
+        val segmenter = SpeechSegmenter(if (useMic) MIC_MIN_LEVEL else INTERNAL_MIN_LEVEL)
+        // Uma frase por vez, em ordem. Se a internet atrasar, descarta as mais antigas.
+        val phrases = Channel<ByteArray>(6, BufferOverflow.DROP_OLDEST)
+        launch {
+            for (phrase in phrases) translatePhrase(phrase)
+        }
 
-                    if (filled >= targetBytesPerChunk) {
-                        val pcmCopy = chunkBuffer.copyOf()
-                        filled = 0
+        val buffer = ByteArray(100 * PcmAudio.BYTES_PER_MS)
+        var mutedSince = 0L
+        var warned = false
+        var wasHearing = false
 
-                        if (computeAverageAbsEnergy(pcmCopy) > VAD_THRESHOLD) {
-                            launch {
-                                processAudioChunk(pcmCopy)
-                            }
-                        }
+        while (isActive) {
+            val read = recorder.read(buffer, 0, buffer.size)
+            if (read < 0) {
+                withContext(Dispatchers.Main) {
+                    if (isActive) {
+                        stopTranslationLoopKeepSubtitle()
+                        showStatus(getString(R.string.msg_capture_ended))
                     }
                 }
+                break
+            }
+            if (useMic && voice.isSpeaking) {
+                segmenter.reset()
+                continue
+            }
+
+            // Silêncio digital com algo tocando = o app de origem não deixa capturar o som.
+            val muted = PcmAudio.peak(buffer, read) == 0
+            if (!useMic && muted && !voice.isSpeaking && audioManager.isMusicActive) {
+                val now = SystemClock.elapsedRealtime()
+                if (mutedSince == 0L) mutedSince = now
+                if (!warned && now - mutedSince > MUTE_WARNING_MS) {
+                    warned = true
+                    withContext(Dispatchers.Main) {
+                        showStatus(getString(R.string.msg_app_blocks_audio), offerMic = true)
+                    }
+                }
+            } else {
+                mutedSince = 0L
+                if (!muted) warned = false
+            }
+
+            segmenter.feed(buffer, read).forEach { phrases.trySend(it) }
+            if (segmenter.hearingSpeech != wasHearing) {
+                wasHearing = segmenter.hearingSpeech
+                val label = if (wasHearing) "🎧" else "ON"
+                withContext(Dispatchers.Main) { if (isTranslating) statusBadge.text = label }
             }
         }
     }
 
     private fun startGoogleDeviceSpeechLoop() {
         if (!SpeechRecognizer.isRecognitionAvailable(this)) {
-            showOrUpdateSubtitle(getString(R.string.app_name), getString(R.string.msg_missing_api_key))
+            showOrUpdateSubtitle(getString(R.string.app_name), getString(R.string.msg_need_key))
             stopTranslationLoop()
             return
         }
@@ -1050,7 +981,7 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
                 if (spoken.isNotEmpty()) {
                     serviceScope.launch(Dispatchers.IO) {
                         runCatching {
-                            val translated = TranslationEngine.translateText(spoken, prefs.resolvedTargetLang())
+                            val translated = TranslationEngine.translate(spoken, prefs.resolvedTargetLang()).text
                             if (translated.isNotBlank()) {
                                 withContext(Dispatchers.Main) {
                                     deliverTranslation(spoken, translated)
@@ -1070,75 +1001,42 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
         recognizer.startListening(recogIntent)
     }
 
-    private suspend fun processAudioChunk(pcmBytes: ByteArray) {
+    private suspend fun translatePhrase(pcm: ByteArray) {
         try {
-            val wavBytes = TranslationEngine.pcmToWav(pcmBytes, SAMPLE_RATE, 1, 16)
-            val (transcribed, translated) = TranslationEngine.processWav(
-                wavBytes = wavBytes,
-                prefs = prefs,
-                fallbackApiKey = STT_API_KEY
-            )
-            if (transcribed.isBlank() && translated.isBlank()) return
-
+            val target = prefs.resolvedTargetLang()
+            val transcript = TranslationEngine.transcribe(pcm, prefs)
+            if (transcript.text.isBlank()) return
+            val translation = TranslationEngine.translate(transcript.text, target)
             withContext(Dispatchers.Main) {
-                deliverTranslation(transcribed, translated)
-            }
-        } catch (e: Exception) {
-            Log.e(TAG, "Error processing audio chunk", e)
-            withContext(Dispatchers.Main) {
-                showOrUpdateSubtitle(
-                    "${prefs.provider.label}",
-                    getString(R.string.msg_error_prefix, e.message ?: "API")
+                deliverTranslation(
+                    transcript.text,
+                    translation.text,
+                    speak = !translation.isAlreadyIn(target),
+                    live = true
                 )
             }
-        }
-    }
-
-    private fun applyBestNaturalVoice(locale: Locale) {
-        val engine = tts ?: return
-        val voices = runCatching { engine.voices }.getOrNull() ?: return
-        val savedName = prefs.ttsVoiceName
-        if (savedName.isNotEmpty()) {
-            voices.firstOrNull { it.name == savedName }?.let {
-                engine.voice = it
-                return
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Log.e(TAG, "Error translating phrase", e)
+            withContext(Dispatchers.Main) {
+                showStatus(e.userMessage(this@FloatingTranslatorService))
             }
         }
-        val best = voices
-            .filter { it.locale.language.equals(locale.language, ignoreCase = true) }
-            .sortedWith(
-                compareByDescending<android.speech.tts.Voice> { it.quality }
-                    .thenByDescending { !it.isNetworkConnectionRequired }
-            )
-            .firstOrNull()
-        if (best != null) {
-            engine.voice = best
-        }
     }
 
-    private fun deliverTranslation(original: String, translated: String) {
-        if (prefs.outputMode != OutputMode.AUDIO_ONLY) {
+    private fun deliverTranslation(
+        original: String,
+        translated: String,
+        speak: Boolean = true,
+        live: Boolean = false
+    ) {
+        if (prefs.outputMode == OutputMode.AUDIO_ONLY) {
+            hideSubtitle()
+        } else {
             showOrUpdateSubtitle(original, translated)
         }
-        if (prefs.outputMode != OutputMode.TEXT_ONLY && ttsReady) {
-            val locale = prefs.resolvedTtsLocale()
-            tts?.language = locale
-            applyBestNaturalVoice(locale)
-            tts?.setSpeechRate(prefs.speechRate)
-            tts?.setPitch(prefs.mascot.defaultPitch())
-            tts?.speak(translated, TextToSpeech.QUEUE_ADD, null, System.nanoTime().toString())
-        }
-    }
-
-    private fun computeAverageAbsEnergy(pcmBytes: ByteArray): Double {
-        val shortBuf = ByteBuffer.wrap(pcmBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer()
-        val count = shortBuf.remaining()
-        if (count == 0) return 0.0
-        var sum = 0L
-        for (i in 0 until count) {
-            sum += abs(shortBuf.get(i).toInt())
-        }
-        return sum.toDouble() / count
+        if (speak && prefs.outputMode != OutputMode.TEXT_ONLY) voice.say(translated, live)
     }
 
     private fun stopTranslationLoopKeepSubtitle() {
@@ -1167,6 +1065,7 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
 
     private fun stopTranslationLoop() {
         stopTranslationLoopKeepSubtitle()
+        voice.stop()
         hideSubtitle()
     }
 
@@ -1225,11 +1124,8 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
         serviceScope.cancel()
         runCatching { mediaProjection?.stop() }
         mediaProjection = null
-        runCatching {
-            tts?.stop()
-            tts?.shutdown()
-        }
-        tts = null
+        releaseScreenDisplay()
+        synthesizer.release()
         if (::bubbleView.isInitialized) {
             runCatching { windowManager.removeView(bubbleView) }
         }

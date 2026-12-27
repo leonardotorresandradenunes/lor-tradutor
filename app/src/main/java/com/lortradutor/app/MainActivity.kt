@@ -1,56 +1,41 @@
 package com.lortradutor.app
 
 import android.Manifest
-import android.accounts.Account
-import android.accounts.AccountManager
 import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
-import android.media.AudioAttributes
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.provider.Settings
-import android.speech.tts.TextToSpeech
 import android.view.LayoutInflater
 import android.view.View
 import android.view.ViewGroup
-import android.widget.AdapterView
 import android.widget.ArrayAdapter
 import android.widget.ImageView
-import android.widget.RadioGroup
-import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.lifecycleScope
-import com.google.android.gms.auth.GoogleAuthUtil
-import com.google.android.gms.auth.UserRecoverableAuthException
-import com.google.android.material.button.MaterialButton
 import com.google.android.material.dialog.MaterialAlertDialogBuilder
-import com.google.android.material.slider.Slider
-import com.google.android.material.textfield.TextInputEditText
 import com.lortradutor.app.databinding.ActivityMainBinding
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
-
-    companion object {
-        const val EXTRA_OPEN_ACTION = "extra_open_action"
-        const val ACTION_OPEN_MASCOT_PICKER = "mascot_picker"
-        const val ACTION_OPEN_SETTINGS = "settings"
-    }
+class MainActivity : AppCompatActivity() {
 
     private lateinit var binding: ActivityMainBinding
     private lateinit var prefs: PrefsManager
-    private var tts: TextToSpeech? = null
-    private var ttsReady = false
+    private lateinit var synthesizer: VoiceSynthesizer
+    private lateinit var voice: VoiceQueue
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -78,27 +63,6 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         }
     }
 
-    private var pendingGoogleStatusView: TextView? = null
-
-    private val googleAccountPickerLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            val accountName = result.data?.getStringExtra(AccountManager.KEY_ACCOUNT_NAME).orEmpty()
-            if (accountName.isNotEmpty()) {
-                fetchGoogleOAuthToken(accountName)
-            }
-        }
-    }
-
-    private val googleConsentLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK && prefs.googleAccountEmail.isNotEmpty()) {
-            fetchGoogleOAuthToken(prefs.googleAccountEmail)
-        }
-    }
-
     private val pickMediaLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
@@ -113,7 +77,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         setContentView(binding.root)
 
         prefs = PrefsManager(this)
-        tts = TextToSpeech(this, this)
+        synthesizer = VoiceSynthesizer(this, prefs)
+        voice = VoiceQueue(lifecycleScope, synthesizer, prefs)
         binding.ivMascotPreview.setImageResource(prefs.mascot.drawableRes)
 
         binding.btnStartBubble.setOnClickListener {
@@ -123,6 +88,7 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         binding.btnStopService.setOnClickListener {
             stopService(Intent(this, FloatingTranslatorService::class.java))
             Toast.makeText(this, R.string.msg_service_stopped, Toast.LENGTH_SHORT).show()
+            binding.btnStopService.visibility = View.GONE
         }
 
         binding.btnPickFile.setOnClickListener {
@@ -136,8 +102,30 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             }
         }
 
-        binding.btnSettings.setOnClickListener {
-            showSettingsDialog()
+        binding.toolbar.inflateMenu(R.menu.main)
+        binding.toolbar.setOnMenuItemClickListener {
+            openSettings()
+            true
+        }
+        binding.btnConnect.setOnClickListener { openSettings() }
+
+        binding.toggleSource.addOnButtonCheckedListener { _, id, checked ->
+            if (checked) prefs.liveMicMode = id == R.id.btnSourceMic
+        }
+
+        binding.btnListen.setOnClickListener {
+            voice.stop()
+            voice.say(binding.tvTranslated.text.toString())
+        }
+        binding.btnCopy.setOnClickListener {
+            getSystemService(ClipboardManager::class.java)
+                .setPrimaryClip(ClipData.newPlainText("LOR Tradutor", binding.tvTranslated.text))
+            Toast.makeText(this, R.string.msg_copied, Toast.LENGTH_SHORT).show()
+        }
+        binding.btnShare.setOnClickListener {
+            val send = Intent(Intent.ACTION_SEND).setType("text/plain")
+                .putExtra(Intent.EXTRA_TEXT, binding.tvTranslated.text.toString())
+            startActivity(Intent.createChooser(send, null))
         }
 
         binding.layoutMascotPicker.setOnClickListener {
@@ -148,46 +136,33 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             checkForUpdates(silent = false)
         }
 
-        handleIncomingShareIntent(intent)
-        handleOpenAction(intent)
+        // Depois de girar a tela, o mesmo compartilhamento não deve ser traduzido de novo.
+        if (savedInstanceState == null) handleIncomingShareIntent(intent)
         checkForUpdates(silent = true)
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        binding.ivMascotPreview.setImageResource(prefs.mascot.drawableRes)
         handleIncomingShareIntent(intent)
-        handleOpenAction(intent)
     }
 
-    private fun handleOpenAction(intent: Intent?) {
-        when (intent?.getStringExtra(EXTRA_OPEN_ACTION)) {
-            ACTION_OPEN_MASCOT_PICKER -> showMascotPickerDialog()
-            ACTION_OPEN_SETTINGS -> showSettingsDialog()
+    override fun onResume() {
+        super.onResume()
+        val connected = prefs.hasApiKey
+        binding.tvConnection.text = when {
+            !connected -> getString(R.string.status_disconnected)
+            prefs.effectiveProvider() == SttProvider.GEMINI -> getString(R.string.status_connected)
+            else -> getString(R.string.status_connected_other, prefs.effectiveProvider().label)
         }
-        intent?.removeExtra(EXTRA_OPEN_ACTION)
+        binding.btnConnect.visibility = if (connected) View.GONE else View.VISIBLE
+        binding.toggleSource.check(if (prefs.liveMicMode) R.id.btnSourceMic else R.id.btnSourceInternal)
+        binding.btnStopService.visibility =
+            if (FloatingTranslatorService.isRunning) View.VISIBLE else View.GONE
+        TargetLanguages.bind(binding.ddTarget, prefs)
     }
 
-    override fun onInit(status: Int) {
-        if (status == TextToSpeech.SUCCESS) {
-            val locale = prefs.resolvedTtsLocale()
-            tts?.language = locale
-            val best = runCatching { tts?.voices }.getOrNull()
-                ?.filter { it.locale.language.equals(locale.language, ignoreCase = true) }
-                ?.maxByOrNull { it.quality }
-            if (best != null) tts?.voice = best
-            tts?.setSpeechRate(prefs.speechRate)
-            tts?.setPitch(prefs.mascot.defaultPitch())
-            tts?.setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(AudioAttributes.USAGE_MEDIA)
-                    .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
-                    .build()
-            )
-            ttsReady = true
-        }
-    }
+    private fun openSettings() = startActivity(Intent(this, SettingsActivity::class.java))
 
     private fun handleIncomingShareIntent(intent: Intent?) {
         if (intent?.action != Intent.ACTION_SEND) return
@@ -253,127 +228,81 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
         lifecycleScope.launch {
             try {
                 val translated = withContext(Dispatchers.IO) {
-                    TranslationEngine.translateText(text, prefs.resolvedTargetLang())
+                    TranslationEngine.translate(text, prefs.resolvedTargetLang()).text
                 }
                 showResult(text, translated)
                 speakIfEnabled(translated)
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Toast.makeText(
-                    this@MainActivity,
-                    getString(R.string.msg_error_prefix, e.message ?: "unknown"),
-                    Toast.LENGTH_LONG
-                ).show()
-            }
-        }
-    }
-
-    private fun fetchGoogleOAuthToken(email: String) {
-        prefs.googleAccountEmail = email
-        pendingGoogleStatusView?.text = getString(R.string.settings_google_signed_in, email)
-
-        val account = Account(email, "com.google")
-        lifecycleScope.launch {
-            try {
-                val token = withContext(Dispatchers.IO) {
-                    GoogleAuthUtil.getToken(
-                        this@MainActivity,
-                        account,
-                        "oauth2:https://www.googleapis.com/auth/generative-language.retriever"
-                    )
-                }
-                if (token.isNotEmpty()) {
-                    prefs.googleOAuthToken = token
-                    prefs.provider = SttProvider.GEMINI
-                } else if (prefs.apiKey.isBlank()) {
-                    prefs.provider = SttProvider.GOOGLE_DEVICE
-                }
-                Toast.makeText(
-                    this@MainActivity,
-                    getString(R.string.msg_google_sign_in_ok, email),
-                    Toast.LENGTH_SHORT
-                ).show()
-            } catch (e: UserRecoverableAuthException) {
-                e.intent?.let { googleConsentLauncher.launch(it) }
-            } catch (_: Exception) {
-                if (prefs.apiKey.isBlank()) {
-                    prefs.provider = SttProvider.GOOGLE_DEVICE
-                }
-                Toast.makeText(
-                    this@MainActivity,
-                    getString(R.string.msg_google_sign_in_ok, email),
-                    Toast.LENGTH_SHORT
-                ).show()
-            }
-        }
-    }
-
-    private fun startGoogleSignIn() {
-        val intent = AccountManager.newChooseAccountIntent(
-            null,
-            null,
-            arrayOf("com.google"),
-            null,
-            null,
-            null,
-            null
-        )
-        googleAccountPickerLauncher.launch(intent)
-    }
-
-    private fun signOutGoogle(statusView: TextView) {
-        val oldToken = prefs.googleOAuthToken
-        prefs.googleAccountEmail = ""
-        prefs.googleOAuthToken = ""
-        statusView.text = getString(R.string.settings_google_not_signed_in)
-        if (oldToken.isNotEmpty()) {
-            lifecycleScope.launch(Dispatchers.IO) {
-                runCatching { GoogleAuthUtil.clearToken(this@MainActivity, oldToken) }
+                showMessage(e.userMessage(this@MainActivity))
             }
         }
     }
 
     private fun translateMediaFile(uri: Uri) {
-        if (prefs.shouldUseDeviceGoogleSpeech(FloatingTranslatorService.STT_API_KEY)) {
-            Toast.makeText(this, R.string.msg_file_needs_ai_key, Toast.LENGTH_LONG).show()
-            showSettingsDialog()
+        if (!prefs.hasApiKey) {
+            Toast.makeText(this, R.string.msg_need_key, Toast.LENGTH_LONG).show()
+            openSettings()
+            return
+        }
+        if (contentResolver.getType(uri)?.startsWith("video/") == true) {
+            startActivity(
+                Intent(this, VideoActivity::class.java)
+                    .setData(uri)
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            )
             return
         }
 
-        binding.progressFile.visibility = View.VISIBLE
+        showProgress(0)
         binding.btnPickFile.isEnabled = false
-
         lifecycleScope.launch {
             try {
-                val (original, translated) = withContext(Dispatchers.IO) {
-                    val pcm = MediaFileAudioExtractor.extractPcm16kMono(this@MainActivity, uri)
-                    val wav = TranslationEngine.pcmToWav(pcm)
-                    TranslationEngine.processWav(
-                        wavBytes = wav,
-                        prefs = prefs,
-                        fallbackApiKey = FloatingTranslatorService.STT_API_KEY
-                    )
+                val audio = withContext(Dispatchers.IO) {
+                    MediaFileAudioExtractor.extractPcm16kMono(this@MainActivity, uri)
                 }
-
-                showResult(original, translated)
-                speakIfEnabled(translated)
-            } catch (e: IllegalArgumentException) {
-                val msg = if (e.message == "NO_AUDIO_TRACK") {
-                    getString(R.string.msg_no_audio_track)
+                val result = withContext(Dispatchers.IO) {
+                    TranslationEngine.translateMedia(audio.pcm, prefs, timed = false) { percent ->
+                        runOnUiThread { showProgress(percent) }
+                    }
+                }
+                if (result.original.isBlank()) {
+                    showMessage(getString(R.string.msg_no_speech))
                 } else {
-                    getString(R.string.msg_error_prefix, e.message ?: "unknown")
+                    showResult(result.original, result.translated)
+                    speakIfEnabled(result.translated)
+                    if (audio.wasCut) {
+                        showMessage(getString(R.string.msg_file_cut, MediaFileAudioExtractor.MAX_MINUTES))
+                    }
                 }
-                Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                Toast.makeText(
-                    this@MainActivity,
-                    getString(R.string.msg_error_prefix, e.message ?: "unknown"),
-                    Toast.LENGTH_LONG
-                ).show()
+                val noAudio = e.message == "NO_AUDIO_TRACK"
+                showMessage(
+                    if (noAudio) getString(R.string.msg_no_audio_track) else e.userMessage(this@MainActivity)
+                )
             } finally {
                 binding.progressFile.visibility = View.GONE
+                binding.tvProgress.visibility = View.GONE
                 binding.btnPickFile.isEnabled = true
             }
         }
+    }
+
+    private fun showProgress(percent: Int) {
+        binding.progressFile.visibility = View.VISIBLE
+        binding.tvProgress.visibility = View.VISIBLE
+        binding.tvProgress.text = getString(R.string.processing_file, percent)
+    }
+
+    /** Erros ficam na tela até a pessoa ler; um aviso rápido some antes disso. */
+    private fun showMessage(text: String) {
+        MaterialAlertDialogBuilder(this)
+            .setMessage(text)
+            .setPositiveButton(R.string.btn_close, null)
+            .show()
     }
 
     private fun showResult(original: String, translated: String) {
@@ -383,14 +312,9 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     private fun speakIfEnabled(text: String) {
-        if (text.isBlank()) return
         if (prefs.outputMode == OutputMode.TEXT_ONLY) return
-        if (!ttsReady) return
-
-        tts?.language = prefs.resolvedTtsLocale()
-        tts?.setSpeechRate(prefs.speechRate)
-        tts?.setPitch(prefs.mascot.defaultPitch())
-        tts?.speak(text, TextToSpeech.QUEUE_FLUSH, null, System.nanoTime().toString())
+        voice.stop()
+        voice.say(text)
     }
 
     private fun showMascotPickerDialog() {
@@ -424,113 +348,6 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                         }
                     )
                 }
-            }
-            .setNegativeButton(R.string.btn_cancel, null)
-            .show()
-    }
-
-    private fun showSettingsDialog() {
-        val dialogView = LayoutInflater.from(this).inflate(R.layout.dialog_settings, null)
-        val spinnerMascot = dialogView.findViewById<Spinner>(R.id.spinnerMascot)
-        val tvGoogleStatus = dialogView.findViewById<TextView>(R.id.tvGoogleAccountStatus)
-        val btnGoogleSignIn = dialogView.findViewById<MaterialButton>(R.id.btnGoogleSignIn)
-        val btnGoogleSignOut = dialogView.findViewById<MaterialButton>(R.id.btnGoogleSignOut)
-        val spinnerProvider = dialogView.findViewById<Spinner>(R.id.spinnerProvider)
-
-        pendingGoogleStatusView = tvGoogleStatus
-        val savedEmail = prefs.googleAccountEmail
-        tvGoogleStatus.text = if (savedEmail.isNotEmpty()) {
-            getString(R.string.settings_google_signed_in, savedEmail)
-        } else {
-            getString(R.string.settings_google_not_signed_in)
-        }
-        btnGoogleSignIn.setOnClickListener { startGoogleSignIn() }
-        btnGoogleSignOut.setOnClickListener { signOutGoogle(tvGoogleStatus) }
-        val etApiKey = dialogView.findViewById<TextInputEditText>(R.id.etApiKey)
-        val etEndpoint = dialogView.findViewById<TextInputEditText>(R.id.etEndpoint)
-        val etModel = dialogView.findViewById<TextInputEditText>(R.id.etModel)
-        val etTargetLang = dialogView.findViewById<TextInputEditText>(R.id.etTargetLang)
-        val rgOutputMode = dialogView.findViewById<RadioGroup>(R.id.rgOutputMode)
-        val tvSpeechRateLabel = dialogView.findViewById<TextView>(R.id.tvSpeechRateLabel)
-        val sliderSpeechRate = dialogView.findViewById<Slider>(R.id.sliderSpeechRate)
-
-        val mascots = MascotType.entries
-        spinnerMascot.adapter = ArrayAdapter(
-            this,
-            android.R.layout.simple_spinner_dropdown_item,
-            mascots.map { it.label }
-        )
-        spinnerMascot.setSelection(mascots.indexOf(prefs.mascot).coerceAtLeast(0))
-
-        val providers = SttProvider.entries
-        spinnerProvider.adapter = ArrayAdapter(
-            this,
-            android.R.layout.simple_spinner_dropdown_item,
-            providers.map { it.label }
-        )
-        spinnerProvider.setSelection(providers.indexOf(prefs.provider).coerceAtLeast(0))
-
-        etApiKey.setText(prefs.apiKey)
-        etEndpoint.setText(prefs.endpoint)
-        etModel.setText(prefs.model)
-        etTargetLang.setText(prefs.targetLang)
-
-        var firstSelection = true
-        spinnerProvider.onItemSelectedListener = object : AdapterView.OnItemSelectedListener {
-            override fun onItemSelected(parent: AdapterView<*>?, v: View?, pos: Int, id: Long) {
-                if (firstSelection) {
-                    firstSelection = false
-                    return
-                }
-                val selected = providers[pos]
-                if (selected != SttProvider.CUSTOM) {
-                    etEndpoint.setText(selected.defaultEndpoint)
-                    etModel.setText(selected.defaultModel)
-                }
-            }
-
-            override fun onNothingSelected(parent: AdapterView<*>?) {}
-        }
-
-        when (prefs.outputMode) {
-            OutputMode.BOTH -> rgOutputMode.check(R.id.rbBoth)
-            OutputMode.AUDIO_ONLY -> rgOutputMode.check(R.id.rbAudioOnly)
-            OutputMode.TEXT_ONLY -> rgOutputMode.check(R.id.rbTextOnly)
-        }
-
-        sliderSpeechRate.value = prefs.speechRate.coerceIn(0.75f, 1.75f)
-        tvSpeechRateLabel.text = getString(R.string.settings_speech_rate, sliderSpeechRate.value)
-        sliderSpeechRate.addOnChangeListener { _, value, _ ->
-            tvSpeechRateLabel.text = getString(R.string.settings_speech_rate, value)
-        }
-
-        MaterialAlertDialogBuilder(this)
-            .setTitle(R.string.settings_title)
-            .setView(dialogView)
-            .setPositiveButton(R.string.btn_save) { _, _ ->
-                val chosenMascot = mascots[spinnerMascot.selectedItemPosition]
-                prefs.mascot = chosenMascot
-                binding.ivMascotPreview.setImageResource(chosenMascot.drawableRes)
-                if (FloatingTranslatorService.isRunning) {
-                    startService(
-                        Intent(this, FloatingTranslatorService::class.java).apply {
-                            action = FloatingTranslatorService.ACTION_REFRESH_MASCOT
-                        }
-                    )
-                }
-                prefs.provider = providers[spinnerProvider.selectedItemPosition]
-                prefs.endpoint = etEndpoint.text?.toString().orEmpty()
-                prefs.model = etModel.text?.toString().orEmpty()
-                prefs.autoConfigureFromApiKey(etApiKey.text?.toString().orEmpty())
-                prefs.targetLang = etTargetLang.text?.toString().orEmpty()
-                prefs.outputMode = when (rgOutputMode.checkedRadioButtonId) {
-                    R.id.rbAudioOnly -> OutputMode.AUDIO_ONLY
-                    R.id.rbTextOnly -> OutputMode.TEXT_ONLY
-                    else -> OutputMode.BOTH
-                }
-                prefs.speechRate = sliderSpeechRate.value
-                tts?.language = prefs.resolvedTtsLocale()
-                tts?.setSpeechRate(prefs.speechRate)
             }
             .setNegativeButton(R.string.btn_cancel, null)
             .show()
@@ -600,11 +417,8 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
     }
 
     override fun onDestroy() {
-        runCatching {
-            tts?.stop()
-            tts?.shutdown()
-        }
-        tts = null
+        voice.stop()
+        synthesizer.release()
         super.onDestroy()
     }
 }
