@@ -9,6 +9,7 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.graphics.Color
+import android.graphics.Outline
 import android.graphics.PixelFormat
 import android.graphics.drawable.GradientDrawable
 import android.media.AudioAttributes
@@ -25,7 +26,10 @@ import android.view.Gravity
 import android.view.LayoutInflater
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewOutlineProvider
 import android.view.WindowManager
+import android.widget.FrameLayout
+import android.widget.ImageView
 import android.widget.TextView
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.CoroutineScope
@@ -59,7 +63,8 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
 
     private lateinit var prefs: PrefsManager
     private lateinit var windowManager: WindowManager
-    private lateinit var bubbleView: TextView
+    private lateinit var bubbleView: FrameLayout
+    private lateinit var statusBadge: TextView
     private var subtitleView: View? = null
     private var tvSubOriginal: TextView? = null
     private var tvSubTranslated: TextView? = null
@@ -125,19 +130,52 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
     @SuppressLint("ClickableViewAccessibility")
     private fun setupFloatingBubble() {
         val density = resources.displayMetrics.density
-        val sizePx = (64 * density).toInt()
+        val sizePx = (72 * density).toInt()
+        val padPx = (4 * density).toInt()
 
-        bubbleView = TextView(this).apply {
-            width = sizePx
-            height = sizePx
-            gravity = Gravity.CENTER
-            text = "LOR\nOFF"
-            textSize = 12f
+        bubbleView = FrameLayout(this).apply {
+            background = createRingDrawable(Color.parseColor("#1E6FD9"))
+            setPadding(padPx, padPx, padPx, padPx)
+            elevation = 12f
+        }
+
+        val avatarImage = ImageView(this).apply {
+            setImageResource(R.drawable.mascot_avatar)
+            scaleType = ImageView.ScaleType.CENTER_CROP
+            outlineProvider = object : ViewOutlineProvider() {
+                override fun getOutline(view: View, outline: Outline) {
+                    outline.setOval(0, 0, view.width, view.height)
+                }
+            }
+            clipToOutline = true
+        }
+
+        bubbleView.addView(
+            avatarImage,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        )
+
+        statusBadge = TextView(this).apply {
+            text = "OFF"
+            textSize = 9f
             setTextColor(Color.WHITE)
             setTypeface(typeface, android.graphics.Typeface.BOLD)
-            background = createCircleDrawable(Color.parseColor("#1E6FD9"))
-            elevation = 10f
+            gravity = Gravity.CENTER
+            setPadding((6 * density).toInt(), (1 * density).toInt(), (6 * density).toInt(), (1 * density).toInt())
+            background = createPillDrawable(Color.parseColor("#1E6FD9"))
         }
+
+        bubbleView.addView(
+            statusBadge,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            )
+        )
 
         val params = WindowManager.LayoutParams(
             sizePx,
@@ -252,8 +290,10 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
         }
 
         isTranslating = true
-        bubbleView.text = "LOR\nON"
-        bubbleView.background = createCircleDrawable(Color.parseColor("#1B8E4E"))
+        val activeColor = Color.parseColor("#1B8E4E")
+        bubbleView.background = createRingDrawable(activeColor)
+        statusBadge.text = "ON"
+        statusBadge.background = createPillDrawable(activeColor)
 
         val config = AudioPlaybackCaptureConfiguration.Builder(projection)
             .addMatchingUsage(AudioAttributes.USAGE_MEDIA)
@@ -357,17 +397,30 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
         audioRecord = null
 
         if (::bubbleView.isInitialized) {
-            bubbleView.text = "LOR\nOFF"
-            bubbleView.background = createCircleDrawable(Color.parseColor("#1E6FD9"))
+            val idleColor = Color.parseColor("#1E6FD9")
+            bubbleView.background = createRingDrawable(idleColor)
+            if (::statusBadge.isInitialized) {
+                statusBadge.text = "OFF"
+                statusBadge.background = createPillDrawable(idleColor)
+            }
         }
         hideSubtitle()
     }
 
-    private fun createCircleDrawable(color: Int): GradientDrawable {
+    private fun createRingDrawable(color: Int): GradientDrawable {
         return GradientDrawable().apply {
             shape = GradientDrawable.OVAL
+            setColor(Color.WHITE)
+            setStroke((4 * resources.displayMetrics.density).toInt(), color)
+        }
+    }
+
+    private fun createPillDrawable(color: Int): GradientDrawable {
+        return GradientDrawable().apply {
+            shape = GradientDrawable.RECTANGLE
+            cornerRadius = 20f
             setColor(color)
-            setStroke(3, Color.WHITE)
+            setStroke(2, Color.WHITE)
         }
     }
 
