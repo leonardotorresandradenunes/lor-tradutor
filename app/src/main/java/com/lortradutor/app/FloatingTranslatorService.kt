@@ -11,6 +11,7 @@ import android.app.NotificationManager
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.ServiceInfo
 import android.graphics.Color
 import android.graphics.Outline
 import android.graphics.PixelFormat
@@ -67,6 +68,10 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
         const val EXTRA_RESULT_DATA = "extra_result_data"
         const val ACTION_REFRESH_MASCOT = "com.lortradutor.app.ACTION_REFRESH_MASCOT"
 
+        @Volatile
+        var isRunning: Boolean = false
+            private set
+
         private const val TAG = "LORTradutorService"
         private const val CHANNEL_ID = "lor_tradutor_channel"
         private const val NOTIFICATION_ID = 1001
@@ -104,17 +109,19 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
 
     override fun onCreate() {
         super.onCreate()
+        isRunning = true
         prefs = PrefsManager(this)
         windowManager = getSystemService(Context.WINDOW_SERVICE) as WindowManager
         tts = TextToSpeech(this, this)
         createNotificationChannel()
-        startForeground(NOTIFICATION_ID, buildNotification())
-        setupFloatingBubble()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_REFRESH_MASCOT && ::avatarImage.isInitialized) {
-            avatarImage.setImageResource(prefs.mascot.drawableRes)
+        if (intent?.action == ACTION_REFRESH_MASCOT) {
+            if (::avatarImage.isInitialized) {
+                avatarImage.setImageResource(prefs.mascot.drawableRes)
+            }
+            return START_NOT_STICKY
         }
 
         val resultCode = intent?.getIntExtra(EXTRA_RESULT_CODE, Activity.RESULT_CANCELED)
@@ -126,7 +133,26 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
             intent?.getParcelableExtra(EXTRA_RESULT_DATA)
         }
 
-        if (resultCode == Activity.RESULT_OK && resultData != null && mediaProjection == null) {
+        if (resultCode != Activity.RESULT_OK || resultData == null) {
+            stopSelf()
+            return START_NOT_STICKY
+        }
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                NOTIFICATION_ID,
+                buildNotification(),
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+            )
+        } else {
+            startForeground(NOTIFICATION_ID, buildNotification())
+        }
+
+        if (!::bubbleView.isInitialized) {
+            setupFloatingBubble()
+        }
+
+        if (mediaProjection == null) {
             val projectionManager =
                 getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
             mediaProjection = projectionManager.getMediaProjection(resultCode, resultData)
@@ -737,6 +763,7 @@ class FloatingTranslatorService : Service(), TextToSpeech.OnInitListener {
     }
 
     override fun onDestroy() {
+        isRunning = false
         idleAnimator?.cancel()
         stopTalkingAnimation()
         hideBubbleMenu()

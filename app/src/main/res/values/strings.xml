@@ -60,5 +60,10 @@
     <string name="menu_open_settings">Settings &amp; AI</string>
     <string name="menu_close_bubble">Close Bubble</string>
     <string name="msg_file_needs_ai_key">File transcription requires Groq or Gemini API Key in Settings. Live bubble works free with Google!</string>
+    <string name="btn_check_update">Check for Updates</string>
+    <string name="update_available_title">Update Available (%1$s)</string>
+    <string name="update_download_install">Download &amp; Install</string>
+    <string name="update_downloading">Downloading update…</string>
+    <string name="update_up_to_date">You are on the latest version (%1$s).</string>
     <string name="msg_error_prefix">Error: %1$s</string>
 </resources>

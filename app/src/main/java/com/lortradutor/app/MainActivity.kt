@@ -144,8 +144,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
             showMascotPickerDialog()
         }
 
+        binding.btnCheckUpdate.setOnClickListener {
+            checkForUpdates(silent = false)
+        }
+
         handleIncomingShareIntent(intent)
         handleOpenAction(intent)
+        checkForUpdates(silent = true)
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -405,11 +410,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 val chosen = mascots[which]
                 prefs.mascot = chosen
                 binding.ivMascotPreview.setImageResource(chosen.drawableRes)
-                startService(
-                    Intent(this, FloatingTranslatorService::class.java).apply {
-                        action = FloatingTranslatorService.ACTION_REFRESH_MASCOT
-                    }
-                )
+                if (FloatingTranslatorService.isRunning) {
+                    startService(
+                        Intent(this, FloatingTranslatorService::class.java).apply {
+                            action = FloatingTranslatorService.ACTION_REFRESH_MASCOT
+                        }
+                    )
+                }
             }
             .setNegativeButton(R.string.btn_cancel, null)
             .show()
@@ -497,11 +504,13 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 val chosenMascot = mascots[spinnerMascot.selectedItemPosition]
                 prefs.mascot = chosenMascot
                 binding.ivMascotPreview.setImageResource(chosenMascot.drawableRes)
-                startService(
-                    Intent(this, FloatingTranslatorService::class.java).apply {
-                        action = FloatingTranslatorService.ACTION_REFRESH_MASCOT
-                    }
-                )
+                if (FloatingTranslatorService.isRunning) {
+                    startService(
+                        Intent(this, FloatingTranslatorService::class.java).apply {
+                            action = FloatingTranslatorService.ACTION_REFRESH_MASCOT
+                        }
+                    )
+                }
                 prefs.provider = providers[spinnerProvider.selectedItemPosition]
                 prefs.apiKey = etApiKey.text?.toString().orEmpty()
                 prefs.endpoint = etEndpoint.text?.toString().orEmpty()
@@ -515,6 +524,48 @@ class MainActivity : AppCompatActivity(), TextToSpeech.OnInitListener {
                 prefs.speechRate = sliderSpeechRate.value
                 tts?.language = prefs.resolvedTtsLocale()
                 tts?.setSpeechRate(prefs.speechRate)
+            }
+            .setNegativeButton(R.string.btn_cancel, null)
+            .show()
+    }
+
+    private fun checkForUpdates(silent: Boolean) {
+        lifecycleScope.launch {
+            val update = withContext(Dispatchers.IO) {
+                runCatching { AppUpdater.checkForUpdate() }.getOrNull()
+            }
+            if (update != null) {
+                showUpdateDialog(update)
+            } else if (!silent) {
+                Toast.makeText(
+                    this@MainActivity,
+                    getString(R.string.update_up_to_date, BuildConfig.VERSION_NAME),
+                    Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
+    private fun showUpdateDialog(update: UpdateInfo) {
+        MaterialAlertDialogBuilder(this)
+            .setTitle(getString(R.string.update_available_title, update.versionName))
+            .setMessage(update.notes.ifBlank { "Nova versão disponível para baixar e instalar." })
+            .setPositiveButton(R.string.update_download_install) { _, _ ->
+                Toast.makeText(this, R.string.update_downloading, Toast.LENGTH_SHORT).show()
+                lifecycleScope.launch {
+                    try {
+                        val file = withContext(Dispatchers.IO) {
+                            AppUpdater.downloadApk(this@MainActivity, update.apkUrl)
+                        }
+                        AppUpdater.installApk(this@MainActivity, file)
+                    } catch (e: Exception) {
+                        Toast.makeText(
+                            this@MainActivity,
+                            getString(R.string.msg_error_prefix, e.message ?: "update"),
+                            Toast.LENGTH_LONG
+                        ).show()
+                    }
+                }
             }
             .setNegativeButton(R.string.btn_cancel, null)
             .show()
