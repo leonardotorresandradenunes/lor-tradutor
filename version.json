@@ -1,6 +1,6 @@
 {
-  "versionCode": 9,
-  "versionName": "2.0.1",
-  "apkUrl": "https://raw.githubusercontent.com/leonardotorresandradenunes/lor-tradutor/50dfd72c81218ab30535f1c6051ac084d152e1e0/release/LOR-Tradutor-2.0.1.apk",
-  "notes": "Tradução pelo Google Tradutor, com a IA da sua conta Google para ouvir. Voz natural, vídeos com legenda e voz traduzidas, telas novas e correção de quando o app ouvia e não falava. Sua chave e sua conta continuam salvas."
+  "versionCode": 10,
+  "versionName": "2.1.0",
+  "apkUrl": "https://raw.githubusercontent.com/leonardotorresandradenunes/lor-tradutor/main/release/LOR-Tradutor-2.1.0-publico.apk",
+  "notes": "Novo ícone LOR Tradutor e edição pública sem avatares pessoais (mantendo Peter Pan e mascotes LOR)."
 }

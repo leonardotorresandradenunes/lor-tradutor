@@ -323,7 +323,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun showMascotPickerDialog() {
-        val mascots = MascotType.entries
+        val mascots = MascotType.availableEntries()
         val adapter = object : ArrayAdapter<MascotType>(
             this,
             R.layout.item_mascot_choice,

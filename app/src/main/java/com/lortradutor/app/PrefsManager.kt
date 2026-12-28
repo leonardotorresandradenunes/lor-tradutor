@@ -14,14 +14,14 @@ enum class MascotType(
     JENIFFER_PETER_PAN(
         id = "jeniffer_peter_pan",
         label = "Jeniffer & Peter Pan",
-        drawableRes = R.drawable.mascot_avatar,
+        drawableRes = MascotDrawables.jenifferPeterPan,
         greetingPt = "Oi! Eu e o Peter Pan estamos prontos pra traduzir!",
         greetingEn = "Hi! Peter Pan and I are ready to translate!"
     ),
     JENIFFER(
         id = "jeniffer",
         label = "Jeniffer",
-        drawableRes = R.drawable.mascot_jeniffer,
+        drawableRes = MascotDrawables.jeniffer,
         greetingPt = "Oi! Estou ouvindo e traduzindo pra você!",
         greetingEn = "Hi! I am listening and translating for you!"
     ),
@@ -81,8 +81,12 @@ enum class MascotType(
         if (Locale.getDefault().language.equals("pt", ignoreCase = true)) greetingPt else greetingEn
 
     companion object {
-        fun fromId(id: String?): MascotType =
-            entries.firstOrNull { it.id == id } ?: JENIFFER_PETER_PAN
+        fun availableEntries(): List<MascotType> = MascotDrawables.availableMascots
+
+        fun fromId(id: String?): MascotType {
+            val allowed = availableEntries()
+            return allowed.firstOrNull { it.id == id } ?: MascotDrawables.defaultMascot
+        }
     }
 }
 
@@ -206,7 +210,7 @@ class PrefsManager(context: Context) {
         set(value) = prefs.edit().putFloat(KEY_SPEECH_RATE, value).apply()
 
     var mascot: MascotType
-        get() = MascotType.fromId(prefs.getString(KEY_MASCOT, MascotType.JENIFFER_PETER_PAN.id))
+        get() = MascotType.fromId(prefs.getString(KEY_MASCOT, MascotDrawables.defaultMascot.id))
         set(value) = prefs.edit().putString(KEY_MASCOT, value.id).apply()
 
     var liveMicMode: Boolean

@@ -442,7 +442,7 @@ class FloatingTranslatorService : Service() {
         val scroll = ScrollView(this)
         val list = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
 
-        MascotType.entries.forEach { item ->
+        MascotType.availableEntries().forEach { item ->
             val row = LinearLayout(this).apply {
                 orientation = LinearLayout.HORIZONTAL
                 gravity = Gravity.CENTER_VERTICAL

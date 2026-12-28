@@ -11,8 +11,18 @@ android {
         applicationId = "com.lortradutor.app"
         minSdk = 29
         targetSdk = 34
-        versionCode = 9
-        versionName = "2.0.1"
+        versionCode = 10
+        versionName = "2.1.0"
+    }
+
+    flavorDimensions += "edition"
+    productFlavors {
+        create("publica") {
+            dimension = "edition"
+        }
+        create("privada") {
+            dimension = "edition"
+        }
     }
 
     buildTypes {
